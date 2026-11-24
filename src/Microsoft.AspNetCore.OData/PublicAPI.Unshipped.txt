@@ -1,0 +1,1 @@
+static Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataMessageSizeLimit(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) -> Microsoft.AspNetCore.Builder.IApplicationBuilder
