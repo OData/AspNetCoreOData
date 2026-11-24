@@ -6587,6 +6587,19 @@
             Provides extension methods for <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/> to add OData routes.
             </summary>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataMessageSizeLimit(Microsoft.AspNetCore.Builder.IApplicationBuilder)">
+            <summary>
+            Enforces the OData minimal API message-size limit before subsequent middleware reads the request body.
+            </summary>
+            <remarks>
+            Register immediately after <c>UseRouting()</c> and before middleware that reads or buffers request bodies.
+            The selected endpoint's limit applies to POST, PUT, and PATCH requests without raising a stricter server limit.
+            Unknown-length bodies are limited as they are read when server enforcement is unavailable.
+            This middleware cannot protect body reads that occur before it, including reads before routing.
+            </remarks>
+            <param name="app">The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/> to use.</param>
+            <returns>The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/>.</returns>
+        </member>
         <member name="M:Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataBatching(Microsoft.AspNetCore.Builder.IApplicationBuilder)">
             <summary>
             Use OData batching middleware.
@@ -6730,9 +6743,9 @@
             <remarks>
             When <see cref="M:Microsoft.AspNetCore.OData.ODataMiniOptions.SetMaxReceivedMessageSize(System.Int64)"/> is called in <paramref name="setupAction"/>,
             the per-endpoint limit overrides the global default set in <c>AddOData</c>. This allows both tightening
-            and raising the limit per endpoint. On hosts without <see cref="T:Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature"/>
-            (non-Kestrel), the enforcement falls back to checking the Content-Length header; chunked requests
-            without Content-Length will not be enforced on those hosts.
+            and raising the limit per endpoint. The limit is applied before endpoint parameter binding.
+            When <see cref="T:Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature"/> cannot be updated, unknown-length bodies
+            are limited as they are read. Oversized requests are rejected with HTTP status 413.
             </remarks>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.ODataEndpointConventionBuilderExtensions.WithODataServices``1(``0,System.Action{Microsoft.Extensions.DependencyInjection.IServiceCollection})">
