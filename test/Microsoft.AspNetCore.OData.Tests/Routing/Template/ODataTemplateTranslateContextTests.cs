@@ -6,6 +6,9 @@
 //------------------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -15,6 +18,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.OData;
 using Microsoft.OData.Edm;
+using Microsoft.Extensions.Primitives;
 using Moq;
 using Xunit;
 
@@ -22,6 +26,8 @@ namespace Microsoft.AspNetCore.OData.Tests.Routing.Template
 {
     public  class ODataTemplateTranslateContextTests
     {
+        private delegate void QueryValueCallback(string key, out StringValues value);
+
         [Fact]
         public void CtorODataTemplateTranslateContext_ThrowsArgumentNull_Context()
         {
@@ -193,6 +199,84 @@ namespace Microsoft.AspNetCore.OData.Tests.Routing.Template
         }
 
         [Theory]
+    [InlineData("", "")]
+    [InlineData("literal", "literal")]
+    [InlineData("@", "value")]
+    [InlineData("@p", "value")]
+    public void GetParameterAliasOrSelf_PreservesLiteralAndSingleAliasValues(string input, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Query = new QueryCollection(new Dictionary<string, StringValues> { ["@"] = "value", ["@p"] = "value" });
+        var translateContext = new ODataTemplateTranslateContext { HttpContext = context };
+
+        Assert.Equal(expected, translateContext.GetParameterAliasOrSelf(input));
+    }
+
+    [Fact]
+    public void GetParameterAliasOrSelf_PreservesEmptyAndMultipleQueryValues()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Query = new QueryCollection(new Dictionary<string, StringValues> { ["@empty"] = StringValues.Empty, ["@multiple"] = new StringValues(new[] { "one", "two" }) });
+        var translateContext = new ODataTemplateTranslateContext { HttpContext = context };
+
+        Assert.Null(translateContext.GetParameterAliasOrSelf("@empty"));
+        Assert.Equal("one,two", translateContext.GetParameterAliasOrSelf("@multiple"));
+    }
+
+    [Theory]
+    [InlineData("?@p=@p", "@p")]
+    [InlineData("?@p=@next&@next=@last&@last=@next", "@next")]
+    public void GetParameterAliasOrSelf_ReportsTheRepeatedName(string query, string repeatedName)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.QueryString = new QueryString(query);
+        var translateContext = new ODataTemplateTranslateContext { HttpContext = context };
+
+        var exception = Assert.Throws<ODataException>(() => translateContext.GetParameterAliasOrSelf("@p"));
+
+        Assert.Equal($"The parameter alias '{repeatedName}' is in an infinite loop.", exception.Message);
+    }
+
+    [Fact]
+    public void GetParameterAliasOrSelf_KeepsTraversalStateLocalToEachCall()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.QueryString = new QueryString("?@p=@next&@next=value");
+        var translateContext = new ODataTemplateTranslateContext { HttpContext = context };
+
+        Assert.Equal("value", translateContext.GetParameterAliasOrSelf("@p"));
+        context.Request.QueryString = new QueryString("?@p=@missing");
+        Assert.Throws<ODataException>(() => translateContext.GetParameterAliasOrSelf("@p"));
+        context.Request.QueryString = new QueryString("?@p=updated");
+        Assert.Equal("updated", translateContext.GetParameterAliasOrSelf("@p"));
+    }
+
+    [Fact]
+    public void GetParameterAliasOrSelf_UsesConstantStackDepth()
+    {
+        var stackDepths = new List<int>();
+        var query = new Mock<IQueryCollection>();
+        StringValues unused = default;
+        query.Setup(q => q.TryGetValue(It.IsAny<string>(), out unused)).Callback(new QueryValueCallback(
+            (string key, out StringValues value) =>
+            {
+                stackDepths.Add(new StackTrace().FrameCount);
+                int index = int.Parse(key.Substring(2));
+                value = index == 31 ? "complete" : "@p" + (index + 1);
+            })).Returns(true);
+        var request = new Mock<HttpRequest>();
+        request.SetupGet(r => r.Query).Returns(query.Object);
+        var context = new Mock<HttpContext>();
+        context.SetupGet(c => c.Request).Returns(request.Object);
+        var translateContext = new ODataTemplateTranslateContext { HttpContext = context.Object };
+
+        Assert.Equal("complete", translateContext.GetParameterAliasOrSelf("@p0"));
+
+        Assert.Equal(32, stackDepths.Count);
+        Assert.All(stackDepths, stackDepth => Assert.Equal(stackDepths[0], stackDepth));
+    }
+
+    [Theory]
         [InlineData("/{key}", true)]
         [InlineData("/{KEY}", true)]
         [InlineData("({key})", false)]
