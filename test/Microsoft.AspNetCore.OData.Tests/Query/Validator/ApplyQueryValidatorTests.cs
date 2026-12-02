@@ -5,6 +5,8 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using Microsoft.AspNetCore.OData.Query;
 using Microsoft.AspNetCore.OData.Query.Validator;
@@ -13,6 +15,7 @@ using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
 using Microsoft.OData.ModelBuilder.Config;
+using Microsoft.OData.UriParser;
 using Xunit;
 
 namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
@@ -326,6 +329,37 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
                 "The node count limit of '1' has been exceeded. To increase the limit, set the 'MaxNodeCount' property on EnableQueryAttribute or ODataValidationSettings.");
         }
 
+        [Fact]
+        public void Validate_EmptyAnyPreservesFilterNodeCountBoundary()
+        {
+            ODataQueryContext context = CreateContext();
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            var settings = new ODataValidationSettings { MaxNodeCount = 3 };
+            var filter = new FilterQueryOption("Contacts/any()", context);
+            var apply = new ApplyQueryOption("compute(Contacts/any() as Flag)", context);
+
+            new FilterQueryValidator().Validate(filter, settings);
+            _validator.Validate(apply, settings);
+        }
+
+        [Fact]
+        public void Validate_EmptyAnyRejectsAtLowerNodeCountBoundary()
+        {
+            ODataQueryContext context = CreateContext();
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            var settings = new ODataValidationSettings { MaxNodeCount = 2 };
+            var filter = new FilterQueryOption("Contacts/any()", context);
+            var apply = new ApplyQueryOption("compute(Contacts/any() as Flag)", context);
+
+            ODataException filterError = Assert.Throws<ODataException>(
+                () => new FilterQueryValidator().Validate(filter, settings));
+            ODataException applyError = Assert.Throws<ODataException>(
+                () => _validator.Validate(apply, settings));
+
+            Assert.Contains("node count limit", filterError.Message);
+            Assert.Contains("node count limit", applyError.Message);
+        }
+
         [Theory]
         [InlineData("compute(length(Name) as L)")]
         [InlineData("compute(AmountSpent mul 2 as Double)")]
@@ -366,6 +400,272 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
 
             // Act & Assert
             ExceptionAssert.DoesNotThrow(() => _validator.Validate(option, new ODataValidationSettings()));
+        }
+
+        [Theory]
+        [InlineData("groupby((Restricted/Value))")]
+        [InlineData("aggregate(Restricted/Value with countdistinct as R)")]
+        [InlineData("compute(Restricted/Value eq 'x' as F)")]
+        [InlineData("compute(tolower(Restricted/Value) eq 'x' as F)")]
+        [InlineData("compute(Allowed/Value eq 'x' as First,Restricted/Value eq 'y' as Second)")]
+        [InlineData("groupby((Details/Value))")]
+        public void Validate_Throws_ForPathScopedNotFilterablePropertyInApply(string apply)
+        {
+            var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+                restrictFilter: true,
+                restrictSelect: false);
+
+            var error = Assert.Throws<ODataException>(
+                () => _validator.Validate(new ApplyQueryOption(apply, context), new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", error.Message);
+        }
+
+        [Theory]
+        [InlineData("groupby((Allowed/Value))")]
+        [InlineData("aggregate(Allowed/Value with countdistinct as R)")]
+        [InlineData("compute(Allowed/Value eq 'x' as F)")]
+        [InlineData("compute(tolower(Allowed/Value) eq 'x' as F)")]
+        [InlineData("groupby((Restricted/Other))")]
+        [InlineData("compute(Restricted/Other eq 'x' as First,Allowed/Value eq 'y' as Second)")]
+        [InlineData("groupby((OtherDetails/Value))")]
+        public void Validate_DoesNotThrow_ForPathScopedUnrestrictedPropertyInApply(string apply)
+        {
+            var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+                restrictFilter: true,
+                restrictSelect: false);
+
+            _validator.Validate(new ApplyQueryOption(apply, context), new ODataValidationSettings());
+        }
+
+        [Fact]
+        public void Validate_Throws_ForPathScopedNotSelectablePropertyInApply()
+        {
+            var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+                restrictFilter: false,
+                restrictSelect: true);
+            var option = new ApplyQueryOption("groupby((Restricted/Value))", context);
+
+            var error = Assert.Throws<ODataException>(() => _validator.Validate(option, new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $select query option", error.Message);
+        }
+
+        [Fact]
+        public void Validate_EntitySetAggregateChildrenInheritNavigationPath()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<RestrictedAggregateSource>("RestrictedAggregateSources");
+            builder.EntitySet<AllowedAggregateSource>("AllowedAggregateSources");
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType restrictedSourceType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(RestrictedAggregateSource));
+            var settings = new ModelBoundQuerySettings();
+            settings.FilterConfigurations.Add(nameof(RestrictedAggregateSource.Value), false);
+            model.SetAnnotationValue(restrictedSourceType, settings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var error = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("aggregate(RestrictedAggregateSources(Value with countdistinct as Total))", context), new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", error.Message);
+            _validator.Validate(new ApplyQueryOption("aggregate(AllowedAggregateSources(Value with countdistinct as Total))", context), new ODataValidationSettings());
+        }
+
+        [Fact]
+        public void Validate_ResourceFunctionCallsUseSourcePathAndResultType()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<ContextSource>("Sources");
+            builder.EntitySet<RestrictedFunctionResult>("RestrictedFunctionResults");
+            builder.EntitySet<AllowedFunctionResult>("AllowedFunctionResults");
+            builder.EntityType<ContextSource>().Function("GetRestrictedResult").ReturnsFromEntitySet<RestrictedFunctionResult>("RestrictedFunctionResults");
+            builder.EntityType<ContextSource>().Function("GetAllowedResult").ReturnsFromEntitySet<AllowedFunctionResult>("AllowedFunctionResults").Parameter<string>("value").Optional();
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType rootType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(ContextRoot));
+            IEdmNavigationProperty restrictedSource = rootType.NavigationProperties().Single(property => property.Name == nameof(ContextRoot.RestrictedSource));
+            var pathSettings = new ModelBoundQuerySettings();
+            pathSettings.FilterConfigurations.Add(nameof(AllowedFunctionResult.PathValue), false);
+            pathSettings.FilterConfigurations.Add(nameof(ContextSource.Value), false);
+            model.SetAnnotationValue(restrictedSource, pathSettings);
+            IEdmEntityType restrictedResultType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(RestrictedFunctionResult));
+            var typeSettings = new ModelBoundQuerySettings();
+            typeSettings.FilterConfigurations.Add(nameof(RestrictedFunctionResult.TypeValue), false);
+            model.SetAnnotationValue(restrictedResultType, typeSettings);
+            var rootSettings = new ModelBoundQuerySettings();
+            rootSettings.FilterConfigurations.Add(nameof(ContextRoot.RestrictedValue), false);
+            model.SetAnnotationValue(rootType, rootSettings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var pathError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(RestrictedSource/NS.GetAllowedResult()/PathValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+            var typeError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(AllowedSource/NS.GetRestrictedResult()/TypeValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+            var argumentError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(AllowedSource/NS.GetAllowedResult(value=RestrictedSource/Value)/PathValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+            var rootArgumentError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(AllowedSource/NS.GetAllowedResult(value=RestrictedValue)/PathValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", pathError.Message);
+            Assert.Contains("cannot be used in the $filter query option", typeError.Message);
+            Assert.Contains("cannot be used in the $filter query option", argumentError.Message);
+            Assert.Contains("cannot be used in the $filter query option", rootArgumentError.Message);
+            _validator.Validate(new ApplyQueryOption("compute(AllowedSource/NS.GetAllowedResult()/PathValue eq 'x' as Flag)", context), new ODataValidationSettings());
+            _validator.Validate(new ApplyQueryOption("compute(AllowedSource/NS.GetAllowedResult(value=AllowedSource/Value)/PathValue eq 'x' as Flag)", context), new ODataValidationSettings());
+        }
+
+        [Fact]
+        public void Validate_PrimitiveFunctionCallsValidateRestrictedSource()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<ContextSource>("Sources");
+            builder.EntityType<ContextSource>().Function("GetValue").Returns<string>();
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType rootType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(ContextRoot));
+            var settings = new ModelBoundQuerySettings();
+            settings.FilterConfigurations.Add(nameof(ContextRoot.RestrictedSource), false);
+            model.SetAnnotationValue(rootType, settings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var error = Assert.Throws<ODataException>(
+                () => _validator.Validate(
+                    new ApplyQueryOption("compute(RestrictedSource/NS.GetValue() eq 'x' as Flag)", context),
+                    new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", error.Message);
+            _validator.Validate(
+                new ApplyQueryOption("compute(AllowedSource/NS.GetValue() eq 'x' as Flag)", context),
+                new ODataValidationSettings());
+        }
+
+        [Fact]
+        public void Validate_CountFiltersUseCollectionNavigationPath()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<ContextSource>("Sources");
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType rootType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(ContextRoot));
+            IEdmNavigationProperty restrictedSources = rootType.NavigationProperties().Single(property => property.Name == nameof(ContextRoot.RestrictedSources));
+            var settings = new ModelBoundQuerySettings();
+            settings.FilterConfigurations.Add(nameof(ContextSource.Value), false);
+            model.SetAnnotationValue(restrictedSources, settings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var error = Assert.Throws<ODataException>(() => _validator.Validate(
+                new ApplyQueryOption("compute(RestrictedSources/$count($filter=Value eq 'x') as Total)", context),
+                new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", error.Message);
+            _validator.Validate(
+                new ApplyQueryOption("compute(AllowedSources/$count($filter=Value eq 'x') as Total)", context),
+                new ODataValidationSettings());
+        }
+
+        [Fact]
+        public void Validate_NestedLambdaOuterVariableUsesItsOwnNavigationPath()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<ContextSource>("Sources");
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType rootType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(ContextRoot));
+            IEdmNavigationProperty restrictedSources = rootType.NavigationProperties().Single(property => property.Name == nameof(ContextRoot.RestrictedSources));
+            var settings = new ModelBoundQuerySettings();
+            settings.FilterConfigurations.Add(nameof(ContextSource.Value), false);
+            model.SetAnnotationValue(restrictedSources, settings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var validationSettings = new ODataValidationSettings { MaxAnyAllExpressionDepth = 2 };
+            var error = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(RestrictedSources/any(outer:outer/Children/any(inner:outer/Value eq 'x')) as Flag)", context), validationSettings));
+            var allError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(RestrictedSources/all(outer:outer/Children/all(inner:outer/Value eq 'x')) as Flag)", context), validationSettings));
+
+            Assert.Contains("cannot be used in the $filter query option", error.Message);
+            Assert.Contains("cannot be used in the $filter query option", allError.Message);
+            _validator.Validate(new ApplyQueryOption("compute(AllowedSources/any(outer:outer/Children/any(inner:outer/Value eq 'x')) as Flag)", context), validationSettings);
+            _validator.Validate(new ApplyQueryOption("compute(AllowedSources/all(outer:outer/Children/all(inner:outer/Value eq 'x')) as Flag)", context), validationSettings);
+        }
+
+        [Fact]
+        public void Validate_ResourceCastsUseTargetTypeAndPreserveNavigationPath()
+        {
+            var builder = new ODataConventionModelBuilder { Namespace = "NS" };
+            builder.EntitySet<ContextRoot>("Roots");
+            builder.EntitySet<BaseResource>("Resources");
+            builder.EntityType<DerivedResource>().DerivesFrom<BaseResource>();
+            IEdmModel model = builder.GetEdmModel();
+            IEdmEntityType rootType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(ContextRoot));
+            IEdmNavigationProperty restrictedResource = rootType.NavigationProperties().Single(property => property.Name == nameof(ContextRoot.RestrictedResource));
+            IEdmNavigationProperty restrictedResources = rootType.NavigationProperties().Single(property => property.Name == nameof(ContextRoot.RestrictedResources));
+            var singlePathSettings = new ModelBoundQuerySettings();
+            singlePathSettings.FilterConfigurations.Add(nameof(DerivedResource.PathValue), false);
+            model.SetAnnotationValue(restrictedResource, singlePathSettings);
+            var collectionPathSettings = new ModelBoundQuerySettings();
+            collectionPathSettings.FilterConfigurations.Add(nameof(DerivedResource.PathValue), false);
+            model.SetAnnotationValue(restrictedResources, collectionPathSettings);
+            IEdmEntityType derivedType = model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(DerivedResource));
+            var typeSettings = new ModelBoundQuerySettings();
+            typeSettings.FilterConfigurations.Add(nameof(DerivedResource.TypeValue), false);
+            model.SetAnnotationValue(derivedType, typeSettings);
+            var context = new ODataQueryContext(model, typeof(ContextRoot), null);
+            context.DefaultQueryConfigurations.EnableFilter = true;
+            context.DefaultQueryConfigurations.EnableSelect = true;
+
+            var singlePathError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(RestrictedResource/NS.DerivedResource/PathValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+            var collectionPathError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(RestrictedResources/NS.DerivedResource/any(resource:resource/PathValue eq 'x') as Flag)", context), new ODataValidationSettings()));
+            var singleTypeError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(AllowedResource/NS.DerivedResource/TypeValue eq 'x' as Flag)", context), new ODataValidationSettings()));
+            var collectionTypeError = Assert.Throws<ODataException>(() => _validator.Validate(new ApplyQueryOption("compute(AllowedResources/NS.DerivedResource/any(resource:resource/TypeValue eq 'x') as Flag)", context), new ODataValidationSettings()));
+
+            Assert.Contains("cannot be used in the $filter query option", singlePathError.Message);
+            Assert.Contains("cannot be used in the $filter query option", collectionPathError.Message);
+            Assert.Contains("cannot be used in the $filter query option", singleTypeError.Message);
+            Assert.Contains("cannot be used in the $filter query option", collectionTypeError.Message);
+            _validator.Validate(new ApplyQueryOption("compute(AllowedResource/NS.DerivedResource/PathValue eq 'x' as First,AllowedResources/NS.DerivedResource/any(resource:resource/PathValue eq 'x') as Second)", context), new ODataValidationSettings());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Validate_CountFilterOpenPropertyPreservesAnyAllDepth(bool collection)
+        {
+            var context = ValidationTestHelper.CreateCustomerContext();
+            FilterQueryOption option = new FilterQueryOption(
+                "Contacts/any(a:a/Contacts/any(b:b/Name eq 'x'))",
+                context);
+            AnyNode nested = Assert.IsType<AnyNode>(option.FilterClause.Expression);
+            SingleValueNode filterExpression;
+            if (collection)
+            {
+                CollectionOpenPropertyAccessNode collectionOpenProperty =
+                    new CollectionOpenPropertyAccessNode(nested, "Values");
+                filterExpression = new AnyNode(new Collection<RangeVariable>(), null)
+                {
+                    Source = collectionOpenProperty,
+                    Body = new ConstantNode(true)
+                };
+            }
+            else
+            {
+                filterExpression = new SingleValueOpenPropertyAccessNode(nested, "Value");
+            }
+
+            var filter = new FilterClause(filterExpression, option.FilterClause.RangeVariable);
+            var count = new CountNode((CollectionNode)nested.Source, filter, null);
+
+            var error = Assert.Throws<ODataException>(
+                () => QueryNodeRestrictionValidator.Validate(
+                    count,
+                    context,
+                    new ODataValidationSettings()));
+
+            Assert.Contains("Any/All nesting limit", error.Message);
         }
 
         #endregion
@@ -437,6 +737,64 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
             public int Id { get; set; }
             public string AllowedName { get; set; }
             public string RestrictedName { get; set; }
+        }
+
+        private class ContextRoot
+        {
+            public int Id { get; set; }
+            public string RestrictedValue { get; set; }
+            public ContextSource RestrictedSource { get; set; }
+            public ContextSource AllowedSource { get; set; }
+            public IList<ContextSource> RestrictedSources { get; set; }
+            public IList<ContextSource> AllowedSources { get; set; }
+            public IList<RestrictedAggregateSource> RestrictedAggregateSources { get; set; }
+            public IList<AllowedAggregateSource> AllowedAggregateSources { get; set; }
+            public BaseResource RestrictedResource { get; set; }
+            public BaseResource AllowedResource { get; set; }
+            public IList<BaseResource> RestrictedResources { get; set; }
+            public IList<BaseResource> AllowedResources { get; set; }
+        }
+
+        private class ContextSource
+        {
+            public int Id { get; set; }
+            public string Value { get; set; }
+            public IList<ContextSource> Children { get; set; }
+        }
+
+        private class RestrictedAggregateSource
+        {
+            public int Id { get; set; }
+            public string Value { get; set; }
+        }
+
+        private class AllowedAggregateSource
+        {
+            public int Id { get; set; }
+            public string Value { get; set; }
+        }
+
+        private class RestrictedFunctionResult
+        {
+            public int Id { get; set; }
+            public string TypeValue { get; set; }
+        }
+
+        private class AllowedFunctionResult
+        {
+            public int Id { get; set; }
+            public string PathValue { get; set; }
+        }
+
+        private class BaseResource
+        {
+            public int Id { get; set; }
+        }
+
+        private class DerivedResource : BaseResource
+        {
+            public string PathValue { get; set; }
+            public string TypeValue { get; set; }
         }
 
         private sealed class TrackingApplyQueryValidator : ApplyQueryValidator

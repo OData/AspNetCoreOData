@@ -99,6 +99,72 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.ApplyQueryValidation
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
 
+        [Theory]
+        [InlineData("$filter=RestrictedPath/Value%20eq%20%27restricted-alpha%27")]
+        [InlineData("$expand=RestrictedPath($select=Value)")]
+        [InlineData("$apply=groupby((RestrictedPath/Value))")]
+        [InlineData("$apply=groupby((Name),aggregate(RestrictedPath/Value%20with%20countdistinct%20as%20R))")]
+        [InlineData("$apply=aggregate(RestrictedPath/Value%20with%20countdistinct%20as%20R)")]
+        [InlineData("$apply=compute(RestrictedPath/Value%20as%20Leaked)")]
+        [InlineData("$apply=compute(tolower(RestrictedPath/Value)%20as%20Leaked)")]
+        [InlineData("$apply=compute(AllowedPath/Value%20as%20AllowedValue,RestrictedPath/Value%20as%20Leaked)")]
+        [InlineData("$compute=RestrictedPath/Value%20as%20Leaked&$select=Leaked")]
+        [InlineData("$apply=aggregate(PathRestrictedRelated(Name%20with%20countdistinct%20as%20R))")]
+        [InlineData("$compute=PathRestrictedRelated/any(item:item/Name%20eq%20%27Alpha%27)%20as%20Leaked")]
+        [InlineData("$compute=PathRestrictedRelated/all(item:item/Name%20ne%20null)%20as%20Leaked")]
+        [InlineData("$compute=PathRestrictedRelated/$count($filter=Name%20eq%20%27Alpha%27)%20as%20Leaked")]
+        [InlineData("$compute=tolower(RestrictedPath/Value)%20as%20Leaked")]
+        [InlineData("$compute=RestrictedFunctionSource/Default.Evaluate(value=Name)%20eq%20%27x%27%20as%20Leaked")]
+        [InlineData("$compute=PathFunctionSource/Default.Identity()/Name%20as%20Leaked")]
+        [InlineData("$compute=PathFunctionSource/Default.Evaluate(value=PathRestrictedValue)%20as%20Leaked")]
+        [InlineData("$compute=CastSource/Default.ApplyValidationDerivedItem/DerivedRestricted%20as%20Leaked")]
+        public async Task PathScopedRestrictedProperty_ThroughQueryOptions_ReturnsBadRequestWithoutDisclosure(string query)
+        {
+            using HttpClient client = CreateClient();
+
+            using HttpResponseMessage response = await client.GetAsync($"odata/ApplyValidationItems?{query}");
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("restricted-alpha", body);
+            Assert.DoesNotContain("restricted-beta", body);
+            Assert.DoesNotContain("restricted-gamma", body);
+        }
+
+        [Fact]
+        public async Task NestedLambdaOuterVariable_PathRestrictionReturnsBadRequest()
+        {
+            using HttpClient client = CreateClient();
+
+            using HttpResponseMessage response = await client.GetAsync(
+                "odata/DepthTwoValidationItems?$compute=PathRestrictedRelated/any(outer:outer/Related/any(inner:outer/Name eq 'x')) as Leaked");
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        [Theory]
+        [InlineData("$filter=AllowedPath/Value%20eq%20%27allowed-alpha%27")]
+        [InlineData("$expand=AllowedPath($select=Value)")]
+        [InlineData("$apply=groupby((AllowedPath/Value))")]
+        [InlineData("$apply=groupby((Name),aggregate(AllowedPath/Value%20with%20countdistinct%20as%20R))")]
+        [InlineData("$apply=aggregate(AllowedPath/Value%20with%20countdistinct%20as%20R)")]
+        [InlineData("$apply=aggregate(RestrictedPath/Other%20with%20countdistinct%20as%20R)")]
+        [InlineData("$apply=compute(RestrictedPath/Other%20as%20AllowedAlias,AllowedPath/Value%20as%20AllowedValue)")]
+        [InlineData("$apply=compute(tolower(AllowedPath/Value)%20as%20AllowedValue)")]
+        [InlineData("$compute=AllowedPath/Value%20as%20AllowedValue&$select=AllowedValue")]
+        [InlineData("$compute=tolower(AllowedPath/Value)%20as%20AllowedValue&$select=AllowedValue")]
+        [InlineData("$compute=Related/any(item:item/Name%20eq%20%27Beta%27)%20as%20HasBeta&$select=HasBeta")]
+        [InlineData("$compute=Related/all(item:item/Name%20ne%20null)%20as%20AllNamed&$select=AllNamed")]
+        [InlineData("$compute=Related/$count($filter=Name%20eq%20%27Alpha%27)%20as%20Total&$select=Total")]
+        public async Task PathScopedUnrestrictedProperty_ThroughQueryOptions_RemainsAvailable(string query)
+        {
+            using HttpClient client = CreateClient();
+
+            using HttpResponseMessage response = await client.GetAsync($"odata/ApplyValidationItems?{query}");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
         // The RestrictedLimitItems endpoint disallows the 'length' function and the 'mul' arithmetic
         // operator. Each case uses an allowed property but a disallowed function/operator inside
         // $apply (groupby/aggregate/compute) or top-level $compute, so the only possible cause of the
