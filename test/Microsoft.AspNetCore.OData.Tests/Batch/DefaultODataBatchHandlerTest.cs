@@ -52,6 +52,8 @@ namespace Microsoft.AspNetCore.OData.Test.Batch
                 yield return new object[] { "X-MS-Client-Principal" };
                 yield return new object[] { "X-MS-API-ROLE" };
                 yield return new object[] { "X-MS-REQ-AUTHENTICATED" };
+                yield return new object[] { "X-MS-TOKEN-AAD-ID-TOKEN" };
+                yield return new object[] { "x-ms-token-google-access-token" };
             }
         }
 
@@ -1298,6 +1300,84 @@ Accept: application/json
             string capturedValue = await ProcessBatchHeaderAsync(headerName, string.Empty, removeOuterValue: false);
 
             Assert.Empty(capturedValue);
+        }
+
+        [Fact]
+        public async Task ProcessBatchAsync_PreservesEmptyOuterEasyAuthTokenHeaderPresence()
+        {
+            // Arrange
+            bool capturedHeaderPresence = false;
+            string capturedValue = null;
+            RequestDelegate handler = context =>
+            {
+                capturedHeaderPresence = context.Request.Headers.ContainsKey("X-MS-TOKEN-AAD-ID-TOKEN");
+                capturedValue = context.Request.Headers["X-MS-TOKEN-AAD-ID-TOKEN"].ToString();
+                return Task.CompletedTask;
+            };
+
+            DefaultODataBatchHandler batchHandler = new DefaultODataBatchHandler();
+            string batchRequest = @"
+--batch-empty-outer-token
+Content-Type: application/http
+Content-Transfer-Encoding: binary
+
+GET http://example.com/odata/Products HTTP/1.1
+Host: example.com
+X-MS-TOKEN-AAD-ID-TOKEN: inner-token
+
+
+--batch-empty-outer-token--
+";
+            HttpContext httpContext = HttpContextHelper.Create("Post", "http://example.com/$batch");
+            httpContext.Request.Headers["X-MS-TOKEN-AAD-ID-TOKEN"] = string.Empty;
+            byte[] requestBytes = Encoding.UTF8.GetBytes(batchRequest);
+            httpContext.Request.Body = new MemoryStream(requestBytes);
+            httpContext.Request.ContentType = "multipart/mixed;boundary=batch-empty-outer-token";
+            httpContext.Request.ContentLength = requestBytes.Length;
+            IEdmModel model = new EdmModel();
+            httpContext.ODataFeature().RoutePrefix = "odata";
+            httpContext.RequestServices = BuildServiceProvider(opt => opt.AddRouteComponents("odata", model));
+            httpContext.Response.Body = new MemoryStream();
+            batchHandler.PrefixName = "odata";
+
+            // Act
+            await batchHandler.ProcessBatchAsync(httpContext, handler);
+
+            // Assert
+            Assert.True(capturedHeaderPresence);
+            Assert.Empty(capturedValue);
+        }
+
+        [Theory]
+        [InlineData("X-MS-TOKEN-AAD-ID-TOKEN")]
+        [InlineData("X-MS-TOKEN-GOOGLE-ACCESS-TOKEN")]
+        [InlineData("x-ms-token-github-id-token")]
+        public async Task ProcessBatchAsync_PreservesOuterEasyAuthTokenHeader(string headerName)
+        {
+            string capturedValue = await ProcessBatchHeaderAsync(headerName, "outer-token", removeOuterValue: false);
+
+            Assert.Equal("outer-token", capturedValue);
+        }
+
+        [Theory]
+        [InlineData("X-MS-TOKEN-AAD-ID-TOKEN")]
+        [InlineData("X-MS-TOKEN-GOOGLE-ACCESS-TOKEN")]
+        [InlineData("x-ms-token-github-id-token")]
+        public async Task ProcessBatchAsync_DoesNotAddEasyAuthTokenHeaderFromSubRequest(string headerName)
+        {
+            string capturedValue = await ProcessBatchHeaderAsync(headerName, outerValue: null, removeOuterValue: false);
+
+            Assert.Empty(capturedValue);
+        }
+
+        [Theory]
+        [InlineData("X-MS-CORRELATION-ID")]
+        [InlineData("X-MS-TOK")]
+        public async Task ProcessBatchAsync_AllowsNonTokenMicrosoftHeaderFromSubRequest(string headerName)
+        {
+            string capturedValue = await ProcessBatchHeaderAsync(headerName, "outer-value", removeOuterValue: false);
+
+            Assert.Equal("inner-value", capturedValue);
         }
 
         [Theory]
