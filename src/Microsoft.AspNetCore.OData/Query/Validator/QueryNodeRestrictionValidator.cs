@@ -33,6 +33,19 @@ internal static class QueryNodeRestrictionValidator
     /// </param>
     internal static void Validate(QueryNode node, ODataQueryContext context, ODataValidationSettings validationSettings)
     {
+        ValidateAndGetPathContext(
+            node,
+            context,
+            validationSettings,
+            new PathContext(context.TargetProperty, context.TargetStructuredType));
+    }
+
+    internal static PathContext ValidateAndGetPathContext(
+        QueryNode node,
+        ODataQueryContext context,
+        ODataValidationSettings validationSettings,
+        PathContext pathContext)
+    {
         // A FilterValidatorContext carries the same node-count / function-call-depth / lambda-depth
         // bookkeeping used by $filter, so the compute/aggregate/groupby walk enforces MaxNodeCount,
         // MaxFunctionCallDepth and MaxAnyAllExpressionDepth identically.
@@ -45,14 +58,18 @@ internal static class QueryNodeRestrictionValidator
             CurrentDepth = 0
         };
 
-        Validate(node, validatorContext);
+        return Validate(node, validatorContext, pathContext, rangeVariablePaths: null);
     }
 
-    private static void Validate(QueryNode node, FilterValidatorContext validatorContext)
+    private static PathContext Validate(
+        QueryNode node,
+        FilterValidatorContext validatorContext,
+        PathContext pathContext,
+        Dictionary<ResourceRangeVariable, PathContext> rangeVariablePaths)
     {
         if (node == null)
         {
-            return;
+            return pathContext;
         }
 
         ODataQueryContext context = validatorContext.Context;
@@ -66,77 +83,147 @@ internal static class QueryNodeRestrictionValidator
             case QueryNodeKind.BinaryOperator:
                 BinaryOperatorNode binaryOperatorNode = (BinaryOperatorNode)node;
                 FilterQueryValidator.ValidateBinaryOperatorAllowed(binaryOperatorNode, validationSettings);
-                Validate(binaryOperatorNode.Left, validatorContext);
-                Validate(binaryOperatorNode.Right, validatorContext);
+                Validate(binaryOperatorNode.Left, validatorContext, pathContext, rangeVariablePaths);
+                Validate(binaryOperatorNode.Right, validatorContext, pathContext, rangeVariablePaths);
                 break;
 
             case QueryNodeKind.UnaryOperator:
                 UnaryOperatorNode unaryOperatorNode = (UnaryOperatorNode)node;
                 FilterQueryValidator.ValidateUnaryOperatorAllowed(unaryOperatorNode, validationSettings);
-                Validate(unaryOperatorNode.Operand, validatorContext);
-                break;
+                return Validate(unaryOperatorNode.Operand, validatorContext, pathContext, rangeVariablePaths);
 
             case QueryNodeKind.Convert:
-                Validate(((ConvertNode)node).Source, validatorContext);
-                break;
+                return Validate(((ConvertNode)node).Source, validatorContext, pathContext, rangeVariablePaths);
+
+            case QueryNodeKind.ResourceRangeVariableReference:
+                ResourceRangeVariable resourceRangeVariable = ((ResourceRangeVariableReferenceNode)node).RangeVariable;
+                return rangeVariablePaths != null
+                    && rangeVariablePaths.TryGetValue(resourceRangeVariable, out PathContext rangeVariablePath)
+                    ? rangeVariablePath
+                    : new PathContext(
+                        pathContext.Property,
+                        resourceRangeVariable.StructuredTypeReference.StructuredDefinition());
 
             case QueryNodeKind.SingleValuePropertyAccess:
                 SingleValuePropertyAccessNode singleValuePropertyAccessNode = (SingleValuePropertyAccessNode)node;
-                CheckProperty(singleValuePropertyAccessNode.Property, context, checkSelectable: true);
-                Validate(singleValuePropertyAccessNode.Source, validatorContext);
-                break;
+                PathContext singlePropertyPath = Validate(
+                    singleValuePropertyAccessNode.Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                CheckProperty(singleValuePropertyAccessNode.Property, singlePropertyPath, context, checkSelectable: true);
+                return singlePropertyPath;
 
             case QueryNodeKind.CollectionPropertyAccess:
                 CollectionPropertyAccessNode collectionPropertyAccessNode = (CollectionPropertyAccessNode)node;
-                CheckProperty(collectionPropertyAccessNode.Property, context, checkSelectable: true);
-                Validate(collectionPropertyAccessNode.Source, validatorContext);
-                break;
+                PathContext collectionPropertyPath = Validate(
+                    collectionPropertyAccessNode.Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                CheckProperty(collectionPropertyAccessNode.Property, collectionPropertyPath, context, checkSelectable: true);
+                return collectionPropertyPath;
+
+            case QueryNodeKind.SingleValueOpenPropertyAccess:
+                return Validate(
+                    ((SingleValueOpenPropertyAccessNode)node).Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+
+            case QueryNodeKind.CollectionOpenPropertyAccess:
+                return Validate(
+                    ((CollectionOpenPropertyAccessNode)node).Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
 
             case QueryNodeKind.SingleComplexNode:
                 SingleComplexNode singleComplexNode = (SingleComplexNode)node;
-                CheckProperty(singleComplexNode.Property, context, checkSelectable: true);
-                Validate(singleComplexNode.Source, validatorContext);
-                break;
+                PathContext singleComplexPath = Validate(singleComplexNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                CheckProperty(singleComplexNode.Property, singleComplexPath, context, checkSelectable: true);
+                return new PathContext(singleComplexNode.Property, GetStructuredType(singleComplexNode.Property));
 
             case QueryNodeKind.CollectionComplexNode:
                 CollectionComplexNode collectionComplexNode = (CollectionComplexNode)node;
-                CheckProperty(collectionComplexNode.Property, context, checkSelectable: true);
-                Validate(collectionComplexNode.Source, validatorContext);
-                break;
+                PathContext collectionComplexPath = Validate(collectionComplexNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                CheckProperty(collectionComplexNode.Property, collectionComplexPath, context, checkSelectable: true);
+                return new PathContext(collectionComplexNode.Property, GetStructuredType(collectionComplexNode.Property));
 
             case QueryNodeKind.AggregatedCollectionPropertyNode:
                 AggregatedCollectionPropertyNode aggregatedCollectionPropertyNode = (AggregatedCollectionPropertyNode)node;
-                CheckProperty(aggregatedCollectionPropertyNode.Property, context, checkSelectable: true);
-                Validate(aggregatedCollectionPropertyNode.Source, validatorContext);
-                break;
+                PathContext aggregatedPropertyPath = Validate(
+                    aggregatedCollectionPropertyNode.Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                CheckProperty(aggregatedCollectionPropertyNode.Property, aggregatedPropertyPath, context, checkSelectable: true);
+                return aggregatedPropertyPath;
 
             case QueryNodeKind.SingleNavigationNode:
                 SingleNavigationNode singleNavigationNode = (SingleNavigationNode)node;
-                CheckProperty(singleNavigationNode.NavigationProperty, context, checkSelectable: false);
-                Validate(singleNavigationNode.Source, validatorContext);
-                break;
+                PathContext singleNavigationPath = Validate(singleNavigationNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                CheckProperty(singleNavigationNode.NavigationProperty, singleNavigationPath, context, checkSelectable: false);
+                return new PathContext(
+                    singleNavigationNode.NavigationProperty,
+                    singleNavigationNode.NavigationProperty.ToEntityType());
 
             case QueryNodeKind.CollectionNavigationNode:
                 CollectionNavigationNode collectionNavigationNode = (CollectionNavigationNode)node;
-                CheckProperty(collectionNavigationNode.NavigationProperty, context, checkSelectable: false);
-                Validate(collectionNavigationNode.Source, validatorContext);
-                break;
+                PathContext collectionNavigationPath = Validate(collectionNavigationNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                CheckProperty(collectionNavigationNode.NavigationProperty, collectionNavigationPath, context, checkSelectable: false);
+                return new PathContext(
+                    collectionNavigationNode.NavigationProperty,
+                    collectionNavigationNode.NavigationProperty.ToEntityType());
 
             case QueryNodeKind.SingleValueFunctionCall:
-                ValidateFunctionCall(((SingleValueFunctionCallNode)node).Name, ((SingleValueFunctionCallNode)node).Parameters, validatorContext);
-                break;
+                SingleValueFunctionCallNode singleValueFunctionCallNode = (SingleValueFunctionCallNode)node;
+                PathContext singleValueFunctionPath = Validate(
+                    singleValueFunctionCallNode.Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                ValidateFunctionCall(
+                    singleValueFunctionCallNode.Name,
+                    singleValueFunctionCallNode.Parameters,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                return singleValueFunctionPath;
 
             case QueryNodeKind.CollectionFunctionCall:
-                ValidateFunctionCall(((CollectionFunctionCallNode)node).Name, ((CollectionFunctionCallNode)node).Parameters, validatorContext);
-                break;
+                CollectionFunctionCallNode collectionFunctionCallNode = (CollectionFunctionCallNode)node;
+                PathContext collectionValueFunctionPath = Validate(
+                    collectionFunctionCallNode.Source,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                ValidateFunctionCall(
+                    collectionFunctionCallNode.Name,
+                    collectionFunctionCallNode.Parameters,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
+                return collectionValueFunctionPath;
 
             case QueryNodeKind.SingleResourceFunctionCall:
-                ValidateFunctionCall(((SingleResourceFunctionCallNode)node).Name, ((SingleResourceFunctionCallNode)node).Parameters, validatorContext);
-                break;
+                SingleResourceFunctionCallNode singleResourceFunctionCallNode = (SingleResourceFunctionCallNode)node;
+                PathContext singleFunctionPath = Validate(singleResourceFunctionCallNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                ValidateFunctionCall(singleResourceFunctionCallNode.Name, singleResourceFunctionCallNode.Parameters, validatorContext, pathContext, rangeVariablePaths);
+                return new PathContext(singleFunctionPath.Property, singleResourceFunctionCallNode.StructuredTypeReference?.StructuredDefinition());
 
             case QueryNodeKind.CollectionResourceFunctionCall:
-                ValidateFunctionCall(((CollectionResourceFunctionCallNode)node).Name, ((CollectionResourceFunctionCallNode)node).Parameters, validatorContext);
-                break;
+                CollectionResourceFunctionCallNode collectionResourceFunctionCallNode = (CollectionResourceFunctionCallNode)node;
+                PathContext collectionFunctionPath = Validate(collectionResourceFunctionCallNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                ValidateFunctionCall(collectionResourceFunctionCallNode.Name, collectionResourceFunctionCallNode.Parameters, validatorContext, pathContext, rangeVariablePaths);
+                return new PathContext(collectionFunctionPath.Property, collectionResourceFunctionCallNode.ItemStructuredType?.StructuredDefinition());
+
+            case QueryNodeKind.NamedFunctionParameter:
+                return Validate(
+                    ((NamedFunctionParameterNode)node).Value,
+                    validatorContext,
+                    pathContext,
+                    rangeVariablePaths);
 
             case QueryNodeKind.Any:
                 AnyNode anyNode = (AnyNode)node;
@@ -144,8 +231,29 @@ internal static class QueryNodeRestrictionValidator
                 validatorContext.EnterLambda();
                 try
                 {
-                    Validate(anyNode.Source, validatorContext);
-                    Validate(anyNode.Body, validatorContext);
+                    PathContext sourcePath = Validate(anyNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                    Dictionary<ResourceRangeVariable, PathContext> lambdaPaths =
+                        rangeVariablePaths ?? new Dictionary<ResourceRangeVariable, PathContext>();
+                    ResourceRangeVariable currentRangeVariable = anyNode.CurrentRangeVariable as ResourceRangeVariable;
+                    if (currentRangeVariable != null)
+                    {
+                        lambdaPaths.Add(currentRangeVariable, sourcePath);
+                    }
+
+                    try
+                    {
+                        if (anyNode.Body != null && anyNode.Body.Kind != QueryNodeKind.Constant)
+                        {
+                            Validate(anyNode.Body, validatorContext, sourcePath, lambdaPaths);
+                        }
+                    }
+                    finally
+                    {
+                        if (currentRangeVariable != null)
+                        {
+                            lambdaPaths.Remove(currentRangeVariable);
+                        }
+                    }
                 }
                 finally
                 {
@@ -160,8 +268,26 @@ internal static class QueryNodeRestrictionValidator
                 validatorContext.EnterLambda();
                 try
                 {
-                    Validate(allNode.Source, validatorContext);
-                    Validate(allNode.Body, validatorContext);
+                    PathContext sourcePath = Validate(allNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                    Dictionary<ResourceRangeVariable, PathContext> lambdaPaths =
+                        rangeVariablePaths ?? new Dictionary<ResourceRangeVariable, PathContext>();
+                    ResourceRangeVariable currentRangeVariable = allNode.CurrentRangeVariable as ResourceRangeVariable;
+                    if (currentRangeVariable != null)
+                    {
+                        lambdaPaths.Add(currentRangeVariable, sourcePath);
+                    }
+
+                    try
+                    {
+                        Validate(allNode.Body, validatorContext, sourcePath, lambdaPaths);
+                    }
+                    finally
+                    {
+                        if (currentRangeVariable != null)
+                        {
+                            lambdaPaths.Remove(currentRangeVariable);
+                        }
+                    }
                 }
                 finally
                 {
@@ -171,17 +297,19 @@ internal static class QueryNodeRestrictionValidator
                 break;
 
             case QueryNodeKind.SingleResourceCast:
-                Validate(((SingleResourceCastNode)node).Source, validatorContext);
-                break;
+                SingleResourceCastNode singleResourceCastNode = (SingleResourceCastNode)node;
+                PathContext singleCastPath = Validate(singleResourceCastNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                return new PathContext(singleCastPath.Property, singleResourceCastNode.TypeReference.Definition as IEdmStructuredType);
 
             case QueryNodeKind.CollectionResourceCast:
-                Validate(((CollectionResourceCastNode)node).Source, validatorContext);
-                break;
+                CollectionResourceCastNode collectionResourceCastNode = (CollectionResourceCastNode)node;
+                PathContext collectionCastPath = Validate(collectionResourceCastNode.Source, validatorContext, pathContext, rangeVariablePaths);
+                return new PathContext(collectionCastPath.Property, collectionResourceCastNode.ItemType.Definition as IEdmStructuredType);
 
             case QueryNodeKind.In:
                 InNode inNode = (InNode)node;
-                Validate(inNode.Left, validatorContext);
-                Validate(inNode.Right, validatorContext);
+                Validate(inNode.Left, validatorContext, pathContext, rangeVariablePaths);
+                Validate(inNode.Right, validatorContext, pathContext, rangeVariablePaths);
                 break;
 
             case QueryNodeKind.Count:
@@ -190,19 +318,37 @@ internal static class QueryNodeRestrictionValidator
                 // underlying property to restrict, so it is left as a no-op.
                 if (node is CountNode countNode)
                 {
+                    PathContext sourcePath = Validate(countNode.Source, validatorContext, pathContext, rangeVariablePaths);
                     if (countNode.FilterClause != null)
                     {
-                        Validate(countNode.FilterClause.Expression, validatorContext);
+                        Dictionary<ResourceRangeVariable, PathContext> filterPaths =
+                            rangeVariablePaths ?? new Dictionary<ResourceRangeVariable, PathContext>();
+                        ResourceRangeVariable filterRangeVariable =
+                            countNode.FilterClause.RangeVariable as ResourceRangeVariable;
+                        if (filterRangeVariable != null)
+                        {
+                            filterPaths.Add(filterRangeVariable, sourcePath);
+                        }
+
+                        try
+                        {
+                            Validate(countNode.FilterClause.Expression, validatorContext, sourcePath, filterPaths);
+                        }
+                        finally
+                        {
+                            if (filterRangeVariable != null)
+                            {
+                                filterPaths.Remove(filterRangeVariable);
+                            }
+                        }
                     }
 
                     if (countNode.SearchClause != null)
                     {
-                        Validate(countNode.SearchClause.Expression, validatorContext);
+                        Validate(countNode.SearchClause.Expression, validatorContext, sourcePath, rangeVariablePaths);
                     }
 
-                    Validate(countNode.Source, validatorContext);
-                    // $count($filter=...) can contain lambdas too; keep the enclosing expression's lambda depth.
-                    QueryValidatorHelpers.ValidateAnyAllExpressionDepth(countNode.FilterClause?.Expression, validationSettings, validatorContext.CurrentAnyAllExpressionDepth);
+                    return sourcePath;
                 }
 
                 break;
@@ -210,9 +356,16 @@ internal static class QueryNodeRestrictionValidator
             default:
                 break;
         }
+
+        return pathContext;
     }
 
-    private static void ValidateFunctionCall(string functionName, IEnumerable<QueryNode> parameters, FilterValidatorContext validatorContext)
+    private static void ValidateFunctionCall(
+        string functionName,
+        IEnumerable<QueryNode> parameters,
+        FilterValidatorContext validatorContext,
+        PathContext pathContext,
+        Dictionary<ResourceRangeVariable, PathContext> rangeVariablePaths)
     {
         // Enforce the function allow-list and the function-call depth limit, consistent with $filter.
         FilterQueryValidator.ValidateFunctionAllowed(functionName, validatorContext.ValidationSettings);
@@ -221,7 +374,7 @@ internal static class QueryNodeRestrictionValidator
         {
             foreach (QueryNode parameter in parameters)
             {
-                Validate(parameter, validatorContext);
+                Validate(parameter, validatorContext, pathContext, rangeVariablePaths);
             }
         }
         finally
@@ -230,7 +383,11 @@ internal static class QueryNodeRestrictionValidator
         }
     }
 
-    private static void CheckProperty(IEdmProperty property, ODataQueryContext context, bool checkSelectable)
+    private static void CheckProperty(
+        IEdmProperty property,
+        PathContext pathContext,
+        ODataQueryContext context,
+        bool checkSelectable)
     {
         if (property == null)
         {
@@ -244,20 +401,48 @@ internal static class QueryNodeRestrictionValidator
         // groupby/aggregate/compute walk selective: a property that is not explicitly restricted stays
         // available regardless of the global EnableFilter/EnableSelect switches, so enabling this
         // validation is a no-op for unconfigured properties.
-        //
-        // The two path arguments are passed as null so each property is evaluated against the
-        // restrictions declared on its own declaring type. That resolves the attribute-based
-        // restrictions and the type/property-level model-bound configurations this walk targets;
-        // a restriction scoped to a specific traversal path is intentionally not resolved here, so
-        // the outcome stays consistent regardless of how the property was reached.
-        if (EdmHelpers.IsNotFilterable(property, null, null, model, enableFilter: true))
+        if (EdmHelpers.IsNotFilterable(
+            property,
+            pathContext.Property,
+            pathContext.StructuredType,
+            model,
+            enableFilter: true))
         {
             throw new ODataException(Error.Format(SRResources.NotFilterablePropertyUsedInFilter, property.Name));
         }
 
-        if (checkSelectable && EdmHelpers.IsNotSelectable(property, null, null, model, enableSelect: true))
+        if (checkSelectable && EdmHelpers.IsNotSelectable(
+            property,
+            pathContext.Property,
+            pathContext.StructuredType,
+            model,
+            enableSelect: true))
         {
             throw new ODataException(Error.Format(SRResources.NotSelectablePropertyUsedInSelect, property.Name));
         }
+    }
+
+    private static IEdmStructuredType GetStructuredType(IEdmProperty property)
+    {
+        IEdmTypeReference type = property.Type;
+        if (type.IsCollection())
+        {
+            type = type.AsCollection().ElementType();
+        }
+
+        return type.Definition as IEdmStructuredType;
+    }
+
+    internal readonly struct PathContext
+    {
+        public PathContext(IEdmProperty property, IEdmStructuredType structuredType)
+        {
+            Property = property;
+            StructuredType = structuredType;
+        }
+
+        public IEdmProperty Property { get; }
+
+        public IEdmStructuredType StructuredType { get; }
     }
 }

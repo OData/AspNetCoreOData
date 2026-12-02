@@ -108,6 +108,51 @@ public class ComputeQueryValidatorTests
     }
 
     [Theory]
+    [InlineData("Restricted/Value eq 'x' as F")]
+    [InlineData("tolower(Restricted/Value) eq 'x' as F")]
+    [InlineData("Allowed/Value eq 'x' as First,Restricted/Value eq 'y' as Second")]
+    [InlineData("Details/Value eq 'x' as F")]
+    public void ValidateComputeQueryValidator_ThrowsForPathScopedNotFilterableProperty(string compute)
+    {
+        var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+            restrictFilter: true,
+            restrictSelect: false);
+
+        var error = Assert.Throws<ODataException>(
+            () => _validator.Validate(new ComputeQueryOption(compute, context), new ODataValidationSettings()));
+
+        Assert.Contains("cannot be used in the $filter query option", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Allowed/Value eq 'x' as F")]
+    [InlineData("tolower(Allowed/Value) eq 'x' as F")]
+    [InlineData("Allowed/Value eq 'x' as First,Restricted/Other eq 'y' as Second")]
+    [InlineData("Restricted/Other eq 'x' as First,Allowed/Value eq 'y' as Second")]
+    [InlineData("OtherDetails/Value eq 'x' as F")]
+    public void ValidateComputeQueryValidator_DoesNotThrowForPathScopedUnrestrictedProperty(string compute)
+    {
+        var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+            restrictFilter: true,
+            restrictSelect: false);
+
+        _validator.Validate(new ComputeQueryOption(compute, context), new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void ValidateComputeQueryValidator_ThrowsForPathScopedNotSelectableProperty()
+    {
+        var context = ValidationTestHelper.CreatePathScopedRestrictionContext(
+            restrictFilter: false,
+            restrictSelect: true);
+        var option = new ComputeQueryOption("Restricted/Value eq 'x' as F", context);
+
+        var error = Assert.Throws<ODataException>(() => _validator.Validate(option, new ODataValidationSettings()));
+
+        Assert.Contains("cannot be used in the $select query option", error.Message);
+    }
+
+    [Theory]
     [InlineData("Name eq 'a' as Flag")]
     [InlineData("AmountSpent mul 2 as Double")]
     [InlineData("length(Name) as Length")]
@@ -203,6 +248,37 @@ public class ComputeQueryValidatorTests
         ExceptionAssert.Throws<ODataException>(
             () => _validator.Validate(new ComputeQueryOption("AmountSpent mul 2 as D", _context), settings),
             "The node count limit of '1' has been exceeded. To increase the limit, set the 'MaxNodeCount' property on EnableQueryAttribute or ODataValidationSettings.");
+    }
+
+    [Fact]
+    public void ValidateComputeQueryValidator_EmptyAnyPreservesFilterNodeCountBoundary()
+    {
+        ODataQueryContext context = _context;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var settings = new ODataValidationSettings { MaxNodeCount = 3 };
+        var filter = new FilterQueryOption("Contacts/any()", context);
+        var compute = new ComputeQueryOption("Contacts/any() as Flag", context);
+
+        new FilterQueryValidator().Validate(filter, settings);
+        _validator.Validate(compute, settings);
+    }
+
+    [Fact]
+    public void ValidateComputeQueryValidator_EmptyAnyRejectsAtLowerBoundary()
+    {
+        ODataQueryContext context = _context;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var settings = new ODataValidationSettings { MaxNodeCount = 2 };
+        var filter = new FilterQueryOption("Contacts/any()", context);
+        var compute = new ComputeQueryOption("Contacts/any() as Flag", context);
+
+        ODataException filterError = Assert.Throws<ODataException>(
+            () => new FilterQueryValidator().Validate(filter, settings));
+        ODataException computeError = Assert.Throws<ODataException>(
+            () => _validator.Validate(compute, settings));
+
+        Assert.Contains("node count limit", filterError.Message);
+        Assert.Contains("node count limit", computeError.Message);
     }
 
     [Fact]
