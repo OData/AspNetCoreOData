@@ -62,6 +62,7 @@ namespace Microsoft.AspNetCore.OData.Batch
         "X-MS-Client-Principal-IdP",
         "X-MS-API-ROLE",
         "X-MS-REQ-AUTHENTICATED",
+        "X-MS-TOKEN-AAD-ID-TOKEN",
     };
 
         /// <summary>
@@ -222,7 +223,7 @@ namespace Microsoft.AspNetCore.OData.Batch
                 }
             }
 
-            foreach (var header in batchRequest.Headers)
+            foreach (KeyValuePair<string, string> header in batchRequest.Headers)
             {
                 string headerName = header.Key;
                 string headerValue = header.Value;
@@ -231,7 +232,7 @@ namespace Microsoft.AspNetCore.OData.Batch
                 // headers.  In addition, proxy/gateway headers that carry caller identity or origin
                 // signals are excluded so that the synthetic sub-request reflects the outer request's
                 // context rather than values supplied in the batch body.
-                if (blockedBatchSubRequestHeaders.Contains(headerName))
+                if (IsBlockedBatchSubRequestHeader(headerName))
                 {
                     continue;
                 }
@@ -259,6 +260,33 @@ namespace Microsoft.AspNetCore.OData.Batch
             }
 
             return context;
+        }
+
+        private static bool IsBlockedBatchSubRequestHeader(string headerName)
+        {
+            if (blockedBatchSubRequestHeaders.Contains(headerName))
+            {
+                return true;
+            }
+
+            ReadOnlySpan<char> normalizedHeaderName = headerName.AsSpan().Trim();
+            if (normalizedHeaderName.StartsWith("X-MS-TOKEN-".AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (normalizedHeaderName.Length != headerName.Length)
+            {
+                foreach (string blockedHeader in blockedBatchSubRequestHeaders)
+                {
+                    if (normalizedHeaderName.Equals(blockedHeader.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "<Pending>")]
