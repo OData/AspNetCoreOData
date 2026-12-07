@@ -85,7 +85,7 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.Batch
                         .FirstOrDefault(header =>
                             header.Key.Trim().StartsWith("X-MS-TOKEN-", System.StringComparison.OrdinalIgnoreCase));
                     context.Response.Headers["X-Observed-Whitespace-Token"] =
-                        string.IsNullOrEmpty(whitespaceTokenHeader.Key) ? "<absent>" : whitespaceTokenHeader.Value;
+                        string.IsNullOrEmpty(whitespaceTokenHeader.Key) ? "<absent>" : whitespaceTokenHeader.Value.ToString();
                 }
 
                 await next();
