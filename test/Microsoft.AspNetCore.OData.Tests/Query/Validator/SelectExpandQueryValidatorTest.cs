@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.OData.Query.Validator;
 using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.AspNetCore.OData.Tests.Commons;
 using Microsoft.AspNetCore.OData.Tests.Models;
+using Microsoft.AspNetCore.OData.Tests.Query.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OData;
 using Microsoft.OData.Edm;
@@ -134,6 +135,416 @@ public class SelectExpandQueryValidatorTest
         var option = new SelectExpandQueryOption(null, "Category($expand=QueryableProducts($compute=Category/EnumerableProducts/any(a:a/ProductName eq 'x') as Flag))", context);
 
         new SelectExpandQueryValidator().Validate(option, settings);
+    }
+
+    [Theory]
+    [InlineData("Contacts($compute=NotFilterableProperty eq 'x' as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts($compute=NavigationWithNotFilterableProperty/NotFilterableProperty as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts($compute=Address/NotFilterableProperty as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts($compute=Contacts/any(contact:contact/NotFilterableProperty ne null) as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts($compute=Contacts/all(contact:contact/NotFilterableProperty ne null) as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts($compute=Contacts/$count($filter=NotFilterableProperty ne null) as Count;$select=Id,Count)")]
+    [InlineData("Contacts($compute=Name as Allowed,NotFilterableProperty as Flag;$select=Id,Allowed,Flag)")]
+    [InlineData("Contacts/$ref($filter=NotFilterableProperty eq 'x')")]
+    [InlineData("Contacts/$ref($compute=NotFilterableProperty as Flag)")]
+    [InlineData("Contacts/$ref($compute=Name as Allowed,NotFilterableProperty as Flag)")]
+    public void RestrictedProperty_NestedComputeAndExpandedReferenceOptionsAreRejected(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        var option = new SelectExpandQueryOption(null, expand, context);
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(option, new ODataValidationSettings()));
+
+        Assert.Equal("The property 'NotFilterableProperty' cannot be used in the $filter query option.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts($compute=Name eq 'x' as Flag;$select=Id,Flag)")]
+    [InlineData("Contacts/$ref($filter=Name eq 'x')")]
+    [InlineData("Contacts/$ref($orderby=Name)")]
+    [InlineData("Contacts/$ref($compute=Name as Alias)")]
+    [InlineData("Contacts")]
+    [InlineData("Contacts/$ref")]
+    public void UnrestrictedProperty_NestedComputeAndExpandedReferenceOptionsRemainValid(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, expand, context),
+            new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void ExpandedReferenceOrderBy_AllowsNotFilterableSortableProperty()
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, "Contacts/$ref($orderby=NotFilterableProperty)", context),
+            new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void ExpandedReferenceOrderBy_OnlyEnforcesExplicitRestrictionsWhenOrderByIsDisabled()
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        context.DefaultQueryConfigurations.EnableOrderBy = false;
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, "Contacts/$ref($orderby=Name)", context),
+            new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void ExpandedReferenceOrderBy_RejectsNotSortableProperty()
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(null, "Contacts/$ref($orderby=Name,NotSortableProperty)", context),
+                new ODataValidationSettings()));
+
+        Assert.Equal("The property 'NotSortableProperty' cannot be used in the $orderby query option.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts($apply=filter(NotFilterableProperty eq 'x'))")]
+    [InlineData("Contacts/$ref($apply=filter(NotFilterableProperty eq 'x'))")]
+    [InlineData("Contacts/$count($filter=NotFilterableProperty eq 'x')")]
+    public void RestrictedProperty_NestedApplyAndExpandedCountOptionsAreRejected(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(null, expand, context),
+                new ODataValidationSettings()));
+
+        Assert.Equal(
+            "The property 'NotFilterableProperty' cannot be used in the $filter query option.",
+            error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts($apply=filter(Name eq 'x'))")]
+    [InlineData("Contacts/$ref($apply=filter(Name eq 'x'))")]
+    [InlineData("Contacts/$count($filter=Name eq 'x')")]
+    public void UnrestrictedProperty_NestedApplyAndExpandedCountOptionsRemainValid(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, expand, context),
+            new ODataValidationSettings());
+    }
+
+    [Theory]
+    [InlineData("Contacts($apply=filter(Name eq 'x'))")]
+    [InlineData("Contacts($apply=compute(length(Name) as Length))")]
+    [InlineData("Contacts/$ref($apply=filter(Name eq 'x'))")]
+    [InlineData("Contacts/$ref($apply=compute(length(Name) as Length))")]
+    public void NestedApply_DoesNotIntroduceFullApplyPolicies(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var settings = new ODataValidationSettings
+        {
+            AllowedFunctions = AllowedFunctions.None,
+            AllowedLogicalOperators = AllowedLogicalOperators.None,
+            MaxNodeCount = 1
+        };
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, expand, context),
+            settings);
+    }
+
+    [Theory]
+    [InlineData("Contacts($apply=filter(Contacts/any(a:a/Contacts/any(b:b/Name eq 'x'))))")]
+    [InlineData("Contacts($apply=compute(Contacts/any(a:a/Contacts/any(b:b/Name eq 'x')) as Flag))")]
+    [InlineData("Contacts($apply=aggregate(Contacts/any(a:a/Contacts/any(b:b/Name eq 'x')) with countdistinct as Count))")]
+    [InlineData("Contacts($apply=groupby((Name),aggregate(Contacts/any(a:a/Contacts/any(b:b/Name eq 'x')) with countdistinct as Count)))")]
+    public void NestedApply_PreservesAnyAllDepthPolicy(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var option = new SelectExpandQueryOption(null, expand, context);
+
+        ODataException error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                option,
+                new ODataValidationSettings()));
+
+        Assert.Contains("Any/All nesting limit of '1'", error.Message);
+        new SelectExpandQueryValidator().Validate(
+            option,
+            new ODataValidationSettings { MaxAnyAllExpressionDepth = 2 });
+    }
+
+    [Fact]
+    public void NestedApply_ValidatesAggregateCollectionExpression()
+    {
+        const string customFunctionName = "NS.UnionTags";
+        IEdmCollectionTypeReference tags = EdmCoreModel.GetCollection(
+            EdmCoreModel.Instance.GetString(true));
+        FunctionSignatureWithReturnType signature = new FunctionSignatureWithReturnType(tags, tags);
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        IEdmEntityType customer = context.Model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        var settings = new ModelBoundQuerySettings();
+        settings.FilterConfigurations.Add(nameof(QueryCompositionCustomer.Tags), false);
+        context.Model.SetAnnotationValue(customer, settings);
+
+        try
+        {
+            CustomUriFunctions.AddCustomUriFunction(customFunctionName, signature);
+            var option = new SelectExpandQueryOption(
+                null,
+                $"Contacts($apply=aggregate(Tags with {customFunctionName} as UnionTags))",
+                context);
+
+            ODataException error = Assert.Throws<ODataException>(
+                () => new SelectExpandQueryValidator().Validate(
+                    option,
+                    new ODataValidationSettings()));
+
+            Assert.Equal(
+                "The property 'Tags' cannot be used in the $filter query option.",
+                error.Message);
+        }
+        finally
+        {
+            CustomUriFunctions.RemoveCustomUriFunction(customFunctionName);
+        }
+    }
+
+    [Fact]
+    public void ExpandedReferenceCompute_ResourceFunctionResultPreservesNavigationPath()
+    {
+        var builder = new ODataConventionModelBuilder { Namespace = "Default" };
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        builder.EntityType<QueryCompositionCustomer>().Function("Identity")
+            .ReturnsFromEntitySet<QueryCompositionCustomer>("Customers");
+        IEdmModel model = builder.GetEdmModel();
+        IEdmEntityType customer = model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        IEdmNavigationProperty contacts = customer.NavigationProperties()
+            .Single(property => property.Name == nameof(QueryCompositionCustomer.Contacts));
+        var settings = new ModelBoundQuerySettings();
+        settings.FilterConfigurations.Add(nameof(QueryCompositionCustomer.Name), false);
+        model.SetAnnotationValue(contacts, settings);
+        var context = new ODataQueryContext(model, typeof(QueryCompositionCustomer), null);
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        context.RequestContainer = new MockServiceProvider();
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(
+                    null,
+                    "Contacts/$ref($compute=Default.Identity()/Name as Restricted)",
+                    context),
+                new ODataValidationSettings()));
+
+        Assert.Equal("The property 'Name' cannot be used in the $filter query option.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts/any(contact:contact/Name eq 'x')")]
+    [InlineData("Contacts/all(contact:contact/Name eq 'x')")]
+    public void ExpandedReferenceFilter_LambdaUsesCollectionPathForRangeVariable(string expression)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        var customer = context.Model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        IEdmNavigationProperty contacts = customer.NavigationProperties()
+            .Single(property => property.Name == nameof(QueryCompositionCustomer.Contacts));
+        var settings = new ModelBoundQuerySettings();
+        settings.FilterConfigurations.Add(nameof(QueryCompositionCustomer.Name), false);
+        context.Model.SetAnnotationValue(contacts, settings);
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(
+                    null,
+                    $"Contacts/$ref($filter={expression})",
+                    context),
+                new ODataValidationSettings()));
+
+        Assert.Equal("The property 'Name' cannot be used in the $filter query option.", error.Message);
+    }
+
+    [Fact]
+    public void ExpandedReferenceCompute_CountFilterUsesCollectionPath()
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        var customer = context.Model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        IEdmNavigationProperty contacts = customer.NavigationProperties()
+            .Single(property => property.Name == nameof(QueryCompositionCustomer.Contacts));
+        var settings = new ModelBoundQuerySettings();
+        settings.FilterConfigurations.Add(nameof(QueryCompositionCustomer.Name), false);
+        context.Model.SetAnnotationValue(contacts, settings);
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(
+                    null,
+                    "Contacts/$ref($compute=Contacts/$count($filter=Name eq 'x') as Count)",
+                    context),
+                new ODataValidationSettings()));
+
+        Assert.Equal("The property 'Name' cannot be used in the $filter query option.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts($compute=Name as Alias;$select=Id,Alias)")]
+    [InlineData("Contacts/$ref($compute=Name as Alias)")]
+    public void ModelBoundNotSelectableProperty_ComputeOptionsAreRejected(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        var customer = context.Model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        var settings = new ModelBoundQuerySettings();
+        settings.SelectConfigurations.Add(nameof(QueryCompositionCustomer.Name), SelectExpandType.Disabled);
+        context.Model.SetAnnotationValue(customer, settings);
+
+        var error = Assert.Throws<ODataException>(
+            () => new SelectExpandQueryValidator().Validate(
+                new SelectExpandQueryOption(null, expand, context),
+                new ODataValidationSettings()));
+
+        Assert.Equal("The property 'Name' cannot be used in the $select query option.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Contacts/$ref($filter=Name eq 'x')")]
+    [InlineData("Contacts/$ref($orderby=Name)")]
+    [InlineData("Contacts($apply=filter(Name eq 'x'))")]
+    [InlineData("Contacts/$ref($apply=filter(Name eq 'x'))")]
+    public void ModelBoundNotSelectableProperty_FilterOrderByAndApplyRemainValid(string expand)
+    {
+        ODataConventionModelBuilder builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customer");
+        builder.EntityType<QueryCompositionCustomerBase>();
+        IEdmModel model = builder.GetEdmModel();
+        ODataQueryContext context = new ODataQueryContext(model, typeof(QueryCompositionCustomer), null);
+        context.RequestContainer = new MockServiceProvider();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableOrderBy = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        IEdmEntityType customer = context.Model.SchemaElements.OfType<IEdmEntityType>()
+            .Single(type => type.Name == nameof(QueryCompositionCustomer));
+        ModelBoundQuerySettings settings = new ModelBoundQuerySettings();
+        settings.SelectConfigurations.Add(nameof(QueryCompositionCustomer.Name), SelectExpandType.Disabled);
+        context.Model.SetAnnotationValue(customer, settings);
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, expand, context),
+            new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void RestrictedPropertyValidation_ExpandedReferenceDoesNotIntroduceOtherPolicies()
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+        var settings = new ODataValidationSettings
+        {
+            AllowedFunctions = AllowedFunctions.None,
+            AllowedLogicalOperators = AllowedLogicalOperators.None,
+            MaxNodeCount = 1
+        };
+        var option = new SelectExpandQueryOption(
+            null,
+            "Contacts/$ref($filter=Name eq 'x';$orderby=Name;$compute=length(Name) as Length)",
+            context);
+
+        new SelectExpandQueryValidator().Validate(option, settings);
+    }
+
+    [Theory]
+    [InlineData("Contacts($compute=)")]
+    [InlineData("Contacts/$ref($compute=)")]
+    public void EmptyNestedComputeClause_RemainsValid(string expand)
+    {
+        var context = ValidationTestHelper.CreateCustomerContext();
+        context.DefaultQueryConfigurations.EnableExpand = true;
+        context.DefaultQueryConfigurations.EnableSelect = true;
+
+        new SelectExpandQueryValidator().Validate(
+            new SelectExpandQueryOption(null, expand, context),
+            new ODataValidationSettings());
+    }
+
+    [Fact]
+    public void RestrictedPropertyValidation_UsesResourceRangeVariableType()
+    {
+        var context = ValidationTestHelper.CreateDerivedProductsContext();
+        var category = context.Model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(Category));
+        var property = category.FindProperty(nameof(Category.CategoryName));
+        var modelSettings = new ModelBoundQuerySettings();
+        modelSettings.FilterConfigurations.Add(property.Name, false);
+        context.Model.SetAnnotationValue(category, modelSettings);
+        var rangeVariable = new ResourceRangeVariable(
+            "category", new EdmEntityTypeReference(category, false), (IEdmNavigationSource)null);
+        var propertyAccess = new SingleValuePropertyAccessNode(
+            new ResourceRangeVariableReferenceNode("category", rangeVariable), property);
+
+        var error = Assert.Throws<ODataException>(
+            () => QueryNodeRestrictionValidator.ValidatePropertyRestrictions(propertyAccess, context));
+
+        Assert.Equal("The property 'CategoryName' cannot be used in the $filter query option.", error.Message);
+    }
+
+    [Fact]
+    public void RestrictedPropertyValidation_UsesResourceCastType()
+    {
+        var context = ValidationTestHelper.CreateDerivedProductsContext();
+        var product = context.Model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(Product));
+        var derivedProduct = context.Model.SchemaElements.OfType<IEdmEntityType>().Single(type => type.Name == nameof(DerivedProduct));
+        var property = derivedProduct.FindProperty(nameof(Product.ProductName));
+        var modelSettings = new ModelBoundQuerySettings();
+        modelSettings.FilterConfigurations.Add(property.Name, false);
+        context.Model.SetAnnotationValue(derivedProduct, modelSettings);
+        var rangeVariable = new ResourceRangeVariable(
+            "$it", new EdmEntityTypeReference(product, false), (IEdmNavigationSource)null);
+        var cast = new SingleResourceCastNode(new ResourceRangeVariableReferenceNode("$it", rangeVariable), derivedProduct);
+        var propertyAccess = new SingleValuePropertyAccessNode(cast, property);
+
+        var error = Assert.Throws<ODataException>(
+            () => QueryNodeRestrictionValidator.ValidatePropertyRestrictions(propertyAccess, context));
+
+        Assert.Equal("The property 'ProductName' cannot be used in the $filter query option.", error.Message);
     }
 
     [Fact]
@@ -526,6 +937,86 @@ public class SelectExpandQueryValidatorTest
             "The property 'Orders' cannot be used in the $expand query option.");
     }
 
+    [Theory]
+    [InlineData("Orders/$ref")]
+    [InlineData("Orders/$count")]
+    [InlineData("Orders/$ref($filter=Amount gt 1)")]
+    [InlineData("Orders/$count($filter=Amount gt 1)")]
+    public void ValidateSelectExpandQueryValidator_ThrowException_IfExpandedReferenceOrCountNotExpandable(string expand)
+    {
+        CustomersModelWithInheritance model = new CustomersModelWithInheritance();
+        model.Model.SetAnnotationValue(model.Customer, new ClrTypeAnnotation(typeof(Customer)));
+        ODataQueryContext queryContext = new ODataQueryContext(model.Model, typeof(Customer));
+        queryContext.RequestContainer = new MockServiceProvider();
+        model.Model.SetAnnotationValue(model.Customer.FindProperty("Orders"), new QueryableRestrictionsAnnotation(new QueryableRestrictions { NotExpandable = true }));
+
+        ISelectExpandQueryValidator validator = queryContext.GetSelectExpandQueryValidator();
+        SelectExpandQueryOption selectExpandQueryOption = new SelectExpandQueryOption(null, expand, queryContext);
+
+        ExceptionAssert.Throws<ODataException>(
+            () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
+            "The property 'Orders' cannot be used in the $expand query option.");
+    }
+
+    [Theory]
+    [InlineData("Orders/$count")]
+    [InlineData("Orders/$count($filter=Amount gt 1)")]
+    public void ValidateSelectExpandQueryValidator_ThrowException_IfExpandedCountNotCountable(string expand)
+    {
+        CustomersModelWithInheritance model = new CustomersModelWithInheritance();
+        model.Model.SetAnnotationValue(model.Customer, new ClrTypeAnnotation(typeof(Customer)));
+        ODataQueryContext queryContext = new ODataQueryContext(model.Model, typeof(Customer));
+        queryContext.RequestContainer = new MockServiceProvider();
+        model.Model.SetAnnotationValue(model.Customer.FindProperty("Orders"), new QueryableRestrictionsAnnotation(new QueryableRestrictions { NotCountable = true }));
+
+        ISelectExpandQueryValidator validator = queryContext.GetSelectExpandQueryValidator();
+        SelectExpandQueryOption selectExpandQueryOption = new SelectExpandQueryOption(null, expand, queryContext);
+
+        ExceptionAssert.Throws<ODataException>(
+            () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
+            "The property 'Orders' cannot be used for $count.");
+    }
+
+    [Theory]
+    [InlineData("Orders/$ref")]
+    [InlineData("Orders/$count")]
+    [InlineData("Orders/$ref($filter=Amount gt 1)")]
+    [InlineData("Orders/$count($filter=Amount gt 1)")]
+    public void ValidateSelectExpandQueryValidator_ThrowException_IfRefOrCountNotExpandable(string expand)
+    {
+        CustomersModelWithInheritance model = new CustomersModelWithInheritance();
+        model.Model.SetAnnotationValue(model.Customer, new ClrTypeAnnotation(typeof(Customer)));
+        ODataQueryContext queryContext = new ODataQueryContext(model.Model, typeof(Customer));
+        queryContext.RequestContainer = new MockServiceProvider();
+        model.Model.SetAnnotationValue(model.Customer.FindProperty("Orders"), new QueryableRestrictionsAnnotation(new QueryableRestrictions { NotExpandable = true }));
+
+        ISelectExpandQueryValidator validator = queryContext.GetSelectExpandQueryValidator();
+        SelectExpandQueryOption selectExpandQueryOption = new SelectExpandQueryOption(null, expand, queryContext);
+
+        ExceptionAssert.Throws<ODataException>(
+            () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
+            "The property 'Orders' cannot be used in the $expand query option.");
+    }
+
+    [Theory]
+    [InlineData("Orders/$count")]
+    [InlineData("Orders/$count($filter=Amount gt 1)")]
+    public void ValidateSelectExpandQueryValidator_ThrowException_IfRefOrCountNotCountable(string expand)
+    {
+        CustomersModelWithInheritance model = new CustomersModelWithInheritance();
+        model.Model.SetAnnotationValue(model.Customer, new ClrTypeAnnotation(typeof(Customer)));
+        ODataQueryContext queryContext = new ODataQueryContext(model.Model, typeof(Customer));
+        queryContext.RequestContainer = new MockServiceProvider();
+        model.Model.SetAnnotationValue(model.Customer.FindProperty("Orders"), new QueryableRestrictionsAnnotation(new QueryableRestrictions { NotCountable = true }));
+
+        ISelectExpandQueryValidator validator = queryContext.GetSelectExpandQueryValidator();
+        SelectExpandQueryOption selectExpandQueryOption = new SelectExpandQueryOption(null, expand, queryContext);
+
+        ExceptionAssert.Throws<ODataException>(
+            () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
+            "The property 'Orders' cannot be used for $count.");
+    }
+
     [Fact]
     public void ValidateSelectExpandQueryValidator_ThrowException_IfNotExpandable_QuerySettings()
     {
@@ -547,6 +1038,33 @@ public class SelectExpandQueryValidatorTest
         model.Model.SetAnnotationValue(customerType, querySettings);
 
         // Act & Assert
+        ExceptionAssert.Throws<ODataException>(
+            () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
+            "The property 'Orders' cannot be used in the $expand query option.");
+    }
+
+    [Theory]
+    [InlineData("Orders/$ref")]
+    [InlineData("Orders/$count")]
+    public void ValidateSelectExpandQueryValidator_ThrowException_IfExpandedReferenceOrCountDisabledByQuerySettings(string expand)
+    {
+        CustomersModelWithInheritance model = new CustomersModelWithInheritance();
+        model.Model.SetAnnotationValue(model.Customer, new ClrTypeAnnotation(typeof(Customer)));
+        ODataQueryContext queryContext = new ODataQueryContext(model.Model, typeof(Customer));
+        queryContext.RequestContainer = new MockServiceProvider();
+        queryContext.DefaultQueryConfigurations.EnableExpand = true;
+        ISelectExpandQueryValidator validator = queryContext.GetSelectExpandQueryValidator();
+        SelectExpandQueryOption selectExpandQueryOption = new SelectExpandQueryOption(null, expand, queryContext);
+        IEdmStructuredType customerType =
+            model.Model.SchemaElements.First(e => e.Name.Equals("Customer")) as IEdmStructuredType;
+        ModelBoundQuerySettings querySettings = new ModelBoundQuerySettings();
+        querySettings.ExpandConfigurations.Add("Orders", new ExpandConfiguration
+        {
+            ExpandType = SelectExpandType.Disabled,
+            MaxDepth = 0
+        });
+        model.Model.SetAnnotationValue(customerType, querySettings);
+
         ExceptionAssert.Throws<ODataException>(
             () => validator.Validate(selectExpandQueryOption, new ODataValidationSettings()),
             "The property 'Orders' cannot be used in the $expand query option.");

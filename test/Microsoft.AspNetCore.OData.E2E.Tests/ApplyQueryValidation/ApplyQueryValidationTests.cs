@@ -165,6 +165,60 @@ public class ApplyQueryValidationTests : WebApiTestBase<ApplyQueryValidationTest
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("$expand=Related($select=NotSelectableName)")]
+    [InlineData("$expand=Related($filter=RestrictedName eq 'R1')")]
+    [InlineData("$expand=Related($compute=RestrictedName as LeakedRestrictedValue;$select=Id,LeakedRestrictedValue)")]
+    [InlineData("$expand=Related($compute=NotSelectableName as LeakedRestrictedValue;$select=Id,LeakedRestrictedValue)")]
+    [InlineData("$expand=Related($compute=Name as Allowed,RestrictedName as LeakedRestrictedValue;$select=Id,Allowed,LeakedRestrictedValue)")]
+    [InlineData("$expand=Related/$ref($filter=RestrictedName eq 'R1')")]
+    [InlineData("$expand=Related/$ref($compute=RestrictedName as LeakedRestrictedValue)")]
+    [InlineData("$expand=Related/$ref($compute=NotSelectableName as LeakedRestrictedValue)")]
+    [InlineData("$expand=Related($apply=filter(RestrictedName eq 'R1'))")]
+    [InlineData("$expand=Related/$ref($apply=filter(RestrictedName eq 'R1'))")]
+    [InlineData("$expand=Related/$count($filter=RestrictedName eq 'R1')")]
+    [InlineData("$expand=Related/$ref($compute=Name as Allowed,RestrictedName as LeakedRestrictedValue)")]
+    [InlineData("$expand=Related/$ref($orderby=Name,NotSortableName)")]
+    [InlineData("$expand=Related/$ref($filter=Name eq 'Beta';$orderby=Name;$compute=NotSelectableName as LeakedRestrictedValue)")]
+    [InlineData("$expand=Related($compute=Default.Evaluate(value=RestrictedName) as LeakedRestrictedValue;$select=Id,LeakedRestrictedValue)")]
+    [InlineData("$expand=Related($compute=RestrictedRelated/Default.Evaluate(value=Name) as LeakedRestrictedValue;$select=Id,LeakedRestrictedValue)")]
+    [InlineData("$expand=RestrictedResultPath/$ref($compute=Default.Identity()/Name as LeakedRestrictedValue)")]
+    [InlineData("$expand=Related/$ref($filter=RestrictedLambda/any(item:item/Name eq 'x'))")]
+    [InlineData("$expand=Related/$ref($compute=RestrictedLambda/$count($filter=Name eq 'x') as Count)")]
+    public async Task QueryRestrictedProperty_ThroughNestedComputeOrReferenceOptions_ReturnsBadRequest(string query)
+    {
+        using HttpClient client = CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync($"odata/ApplyValidationItems?{query}");
+        string content = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain("\"LeakedRestrictedValue\":", content);
+        Assert.DoesNotContain("\"@odata.id\":", content);
+    }
+
+    [Theory]
+    [InlineData("$expand=Related($compute=Name as Alias;$select=Id,Alias)")]
+    [InlineData("$expand=Related/$ref($filter=Name eq 'Beta')")]
+    [InlineData("$expand=Related/$ref($orderby=Name)")]
+    [InlineData("$expand=Related/$ref($orderby=RestrictedName)")]
+    [InlineData("$expand=Related/$ref($filter=NotSelectableName eq 'S1')")]
+    [InlineData("$expand=Related/$ref($orderby=NotSelectableName)")]
+    [InlineData("$expand=Related/$ref($compute=Name as Alias)")]
+    [InlineData("$expand=Related($apply=filter(Name eq 'Beta'))")]
+    [InlineData("$expand=Related/$ref($apply=filter(Name eq 'Beta'))")]
+    [InlineData("$expand=Related/$count($filter=Name eq 'Beta')")]
+    [InlineData("$expand=Related/$ref($filter=Name eq 'Beta';$orderby=Name,Id desc;$compute=Name as First,Amount as Second)")]
+    [InlineData("$expand=Related/$ref")]
+    public async Task QueryAllowedProperty_ThroughNestedComputeOrReferenceOptions_ReturnsOk(string query)
+    {
+        using HttpClient client = CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync($"odata/ApplyValidationItems?{query}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     // The RestrictedLimitItems endpoint disallows the 'length' function and the 'mul' arithmetic
     // operator. Each case uses an allowed property but a disallowed function/operator inside
     // $apply (groupby/aggregate/compute) or top-level $compute, so the only possible cause of the
@@ -209,6 +263,17 @@ public class ApplyQueryValidationTests : WebApiTestBase<ApplyQueryValidationTest
 
         // Assert
         Assert.NotNull(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("$expand=Related($apply=compute(length(Name) as Length))")]
+    public async Task NestedApply_DoesNotInheritTopLevelApplyFunctionPolicy(string query)
+    {
+        HttpClient client = CreateClient();
+
+        HttpResponseMessage response = await client.GetAsync($"odata/RestrictedLimitItems?{query}");
+
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 

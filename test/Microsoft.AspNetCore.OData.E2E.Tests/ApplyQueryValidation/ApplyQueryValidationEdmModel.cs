@@ -21,7 +21,7 @@ public static class ApplyQueryValidationEdmModel
     public static IEdmModel GetEdmModel()
     {
         var builder = new ODataConventionModelBuilder();
-        builder.EntitySet<ApplyValidationItem>("ApplyValidationItems");
+        builder.EntitySet<ApplyValidationItem>("ApplyValidationItems").HasManyBinding(item => item.Related, "ApplyValidationItems");
         builder.EntitySet<ApplyValidationItem>("RestrictedLimitItems");
         builder.EntitySet<ApplyValidationItem>("DepthValidationItems").HasManyBinding(item => item.Related, "DepthValidationItems");
         builder.EntitySet<ApplyValidationItem>("DepthTwoValidationItems").HasManyBinding(item => item.Related, "DepthTwoValidationItems");
@@ -63,6 +63,16 @@ public static class ApplyQueryValidationEdmModel
         var derivedSettings = new Microsoft.OData.ModelBuilder.Config.ModelBoundQuerySettings();
         derivedSettings.FilterConfigurations.Add(nameof(ApplyValidationDerivedItem.DerivedRestricted), false);
         model.SetAnnotationValue(derivedType, derivedSettings);
+
+        var restrictedResultPath = entityType.NavigationProperties()
+            .Single(property => property.Name == nameof(ApplyValidationItem.RestrictedResultPath));
+        var resultPathSettings = new Microsoft.OData.ModelBuilder.Config.ModelBoundQuerySettings();
+        resultPathSettings.FilterConfigurations.Add(nameof(ApplyValidationItem.Name), false);
+        model.SetAnnotationValue(restrictedResultPath, resultPathSettings);
+
+        var restrictedLambda = entityType.NavigationProperties()
+            .Single(property => property.Name == nameof(ApplyValidationItem.RestrictedLambda));
+        model.SetAnnotationValue(restrictedLambda, resultPathSettings);
 
         return model;
     }

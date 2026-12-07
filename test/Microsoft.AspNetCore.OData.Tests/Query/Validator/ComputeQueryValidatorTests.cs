@@ -7,9 +7,11 @@
 
 using Microsoft.AspNetCore.OData.Query;
 using Microsoft.AspNetCore.OData.Query.Validator;
+using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.AspNetCore.OData.Tests.Commons;
 using Microsoft.AspNetCore.OData.Tests.Query.Models;
 using Microsoft.OData;
+using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
 using Xunit;
 
@@ -105,6 +107,50 @@ public class ComputeQueryValidatorTests
                 new ComputeQueryOption(compute, _context),
                 new ODataValidationSettings()),
             "The property 'NotFilterableProperty' cannot be used in the $filter query option.");
+    }
+
+    [Fact]
+    public void ValidateComputeQueryValidator_ThrowsForRestrictedPropertyInNamedFunctionParameter()
+    {
+        ODataConventionModelBuilder builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        builder.EntityType<QueryCompositionCustomerBase>();
+        builder.EntityType<QueryCompositionCustomer>().Function("Evaluate")
+            .Returns<string>().Parameter<string>("value");
+        IEdmModel model = builder.GetEdmModel();
+        ODataQueryContext context = new ODataQueryContext(model, typeof(QueryCompositionCustomer), null);
+        context.RequestContainer = new MockServiceProvider();
+        ComputeQueryOption option = new ComputeQueryOption(
+            "Default.Evaluate(value=NotFilterableProperty) as Result", context);
+
+        ODataException error = Assert.Throws<ODataException>(
+            () => _validator.Validate(option, new ODataValidationSettings()));
+
+        Assert.Equal(
+            "The property 'NotFilterableProperty' cannot be used in the $filter query option.",
+            error.Message);
+    }
+
+    [Fact]
+    public void ValidateComputeQueryValidator_ThrowsForRestrictedFunctionSource()
+    {
+        ODataConventionModelBuilder builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        builder.EntityType<QueryCompositionCustomerBase>();
+        builder.EntityType<QueryCompositionCustomer>().Function("Evaluate")
+            .Returns<string>().Parameter<string>("value");
+        IEdmModel model = builder.GetEdmModel();
+        ODataQueryContext context = new ODataQueryContext(model, typeof(QueryCompositionCustomer), null);
+        context.RequestContainer = new MockServiceProvider();
+        ComputeQueryOption option = new ComputeQueryOption(
+            "NotFilterableNavigationProperty/Default.Evaluate(value='x') as Result", context);
+
+        ODataException error = Assert.Throws<ODataException>(
+            () => _validator.Validate(option, new ODataValidationSettings()));
+
+        Assert.Equal(
+            "The property 'NotFilterableNavigationProperty' cannot be used in the $filter query option.",
+            error.Message);
     }
 
     [Theory]

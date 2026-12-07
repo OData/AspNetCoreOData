@@ -270,7 +270,7 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateExpandedCountSelectItem(ExpandedCountSelectItem expandCountItem, SelectExpandValidatorContext validatorContext)
     {
-        ValidateExpandedExpressionDepth(expandCountItem, validatorContext);
+        ValidateExpandedReferenceOptions(expandCountItem, validatorContext);
     }
 
     /// <summary>
@@ -280,7 +280,54 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateExpandedReferenceSelectItem(ExpandedReferenceSelectItem expandReferItem, SelectExpandValidatorContext validatorContext)
     {
+        if (expandReferItem == null)
+        {
+            return;
+        }
+
+        ValidateExpandedReferenceOptions(expandReferItem, validatorContext);
+    }
+
+    private void ValidateExpandedReferenceOptions(ExpandedReferenceSelectItem expandReferItem, SelectExpandValidatorContext validatorContext)
+    {
+        if (expandReferItem == null)
+        {
+            return;
+        }
+
         ValidateExpandedExpressionDepth(expandReferItem, validatorContext);
+        SelectExpandValidatorContext referenceContext = validatorContext.Clone();
+        if (expandReferItem.PathToNavigationProperty.LastSegment is NavigationPropertySegment navigationSegment)
+        {
+            referenceContext.Property = navigationSegment.NavigationProperty;
+            referenceContext.StructuredType = navigationSegment.NavigationProperty.ToEntityType();
+            if (expandReferItem is ExpandedCountSelectItem)
+            {
+                ValidateExpandedCountability(navigationSegment.NavigationProperty, referenceContext);
+            }
+            ValidateExpandedNavigationProperty(navigationSegment.NavigationProperty, validatorContext);
+        }
+
+        if (expandReferItem.FilterOption == null &&
+            expandReferItem.OrderByOption == null &&
+            expandReferItem.ComputeOption == null &&
+            expandReferItem.ApplyOption == null)
+        {
+            return;
+        }
+
+        ODataQueryContext queryContext = CreateNestedQueryContext(referenceContext);
+        QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+            expandReferItem.FilterOption?.Expression, queryContext, checkFilterable: true, checkSelectable: false);
+
+        for (OrderByClause orderBy = expandReferItem.OrderByOption; orderBy != null; orderBy = orderBy.ThenBy)
+        {
+            QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+                orderBy.Expression, queryContext, checkFilterable: false, checkSelectable: false, checkSortable: true);
+        }
+
+        ValidateComputePropertyRestrictions(expandReferItem.ComputeOption, queryContext);
+        ValidateNestedApply(expandReferItem.ApplyOption, referenceContext);
     }
 
     private static void ValidateExpandedExpressionDepth(ExpandedReferenceSelectItem expandItem, SelectExpandValidatorContext validatorContext)
@@ -291,6 +338,47 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
             QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.FilterOption?.Expression, validatorContext.ValidationSettings);
             QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.OrderByOption, validatorContext.ValidationSettings);
             QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.ComputeOption, validatorContext.ValidationSettings);
+        }
+    }
+
+    private void ValidateExpandedNavigationProperty(
+        IEdmNavigationProperty property,
+        SelectExpandValidatorContext validatorContext)
+    {
+        IEdmModel edmModel = validatorContext.Context.Model;
+        if (EdmHelpers.IsNotExpandable(property, edmModel))
+        {
+            throw new ODataException(Error.Format(SRResources.NotExpandablePropertyUsedInExpand, property.Name));
+        }
+
+        ExpandConfiguration expandConfiguration;
+        if (!EdmHelpers.IsExpandable(
+            property.Name,
+            validatorContext.Property,
+            validatorContext.StructuredType,
+            edmModel,
+            out expandConfiguration) &&
+            (!validatorContext.Context.DefaultQueryConfigurations.EnableExpand ||
+             (expandConfiguration != null &&
+              expandConfiguration.ExpandType == SelectExpandType.Disabled)))
+        {
+            throw new ODataException(Error.Format(SRResources.NotExpandablePropertyUsedInExpand, property.Name));
+        }
+    }
+
+    private static void ValidateExpandedCountability(
+        IEdmNavigationProperty property,
+        SelectExpandValidatorContext validatorContext)
+    {
+        if (EdmHelpers.IsNotCountable(
+            property,
+            property.ToEntityType(),
+            validatorContext.Context.Model,
+            enableCount: true))
+        {
+            throw new ODataException(Error.Format(
+                SRResources.NotCountablePropertyUsedForCount,
+                property.Name));
         }
     }
 
@@ -576,8 +664,39 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateNestedCompute(ComputeClause computeClause, SelectExpandValidatorContext validatorContext)
     {
+        if (computeClause == null)
+        {
+            return;
+        }
+
         // Nested compute must check lambda depth even though it does not use the top-level compute validator.
         QueryValidatorHelpers.ValidateAnyAllExpressionDepth(computeClause, validatorContext.ValidationSettings);
+        ValidateComputePropertyRestrictions(computeClause, CreateNestedQueryContext(validatorContext));
+    }
+
+    private static void ValidateComputePropertyRestrictions(ComputeClause computeClause, ODataQueryContext queryContext)
+    {
+        if (computeClause == null)
+        {
+            return;
+        }
+
+        foreach (ComputeExpression computeExpression in computeClause.ComputedItems)
+        {
+            QueryNodeRestrictionValidator.ValidatePropertyRestrictions(computeExpression.Expression, queryContext);
+        }
+    }
+
+    private static ODataQueryContext CreateNestedQueryContext(SelectExpandValidatorContext validatorContext)
+    {
+        return new ODataQueryContext
+        {
+            Request = validatorContext.Context.Request,
+            RequestContainer = validatorContext.Context.RequestContainer,
+            Model = validatorContext.Context.Model,
+            TargetProperty = validatorContext.Property,
+            TargetStructuredType = validatorContext.StructuredType
+        };
     }
 
     /// <summary>
@@ -587,7 +706,16 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateNestedApply(ApplyClause applyClause, SelectExpandValidatorContext validatorContext)
     {
-        // Add logics here to verify nested $apply. So far, No default validation logic here.
+        if (applyClause == null)
+        {
+            return;
+        }
+
+        ODataQueryContext queryContext = CreateNestedQueryContext(validatorContext);
+        QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+            applyClause,
+            queryContext,
+            validatorContext.ValidationSettings);
     }
 
     private static void ValidateDepth(SelectExpandClause selectExpand, int maxDepth)
