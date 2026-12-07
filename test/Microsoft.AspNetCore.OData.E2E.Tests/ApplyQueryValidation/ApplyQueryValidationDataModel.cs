@@ -27,6 +27,9 @@ public class ApplyValidationItem
     // Configured as not selectable via model-bound query settings in the EDM model.
     public string NotSelectableName { get; set; }
 
+    [NotSortable]
+    public string NotSortableName { get; set; }
+
     [NotFilterable]
     public string RestrictedName { get; set; }
 
@@ -44,6 +47,12 @@ public class ApplyValidationItem
     // A self-referencing collection so entity-set aggregates (aggregate(Related(... with ...)))
     // can be exercised end-to-end.
     public IList<ApplyValidationItem> Related { get; set; }
+
+    [NotFilterable]
+    public ApplyValidationItem RestrictedRelated { get; set; }
+
+    public ApplyValidationItem RestrictedResultPath { get; set; }
+    public IList<ApplyValidationItem> RestrictedLambda { get; set; }
 }
 
 /// <summary>
@@ -57,21 +66,21 @@ public static class ApplyValidationDataSource
     {
         var item1 = new ApplyValidationItem
         {
-            Id = 1, Name = "Alpha", Amount = 10, NotSelectableName = "S1",
+            Id = 1, Name = "Alpha", Amount = 10, NotSelectableName = "S1", NotSortableName = "O1",
             RestrictedName = "R1", RestrictedAmount = 100,
             RestrictedPath = new ApplyValidationPathData { Id = 11, Value = "restricted-alpha", Other = "A1" },
             AllowedPath = new ApplyValidationPathData { Id = 21, Value = "allowed-alpha", Other = "A2" }
         };
         var item2 = new ApplyValidationItem
         {
-            Id = 2, Name = "Beta", Amount = 20, NotSelectableName = "S2",
+            Id = 2, Name = "Beta", Amount = 20, NotSelectableName = "S2", NotSortableName = "O2",
             RestrictedName = "R2", RestrictedAmount = 200,
             RestrictedPath = new ApplyValidationPathData { Id = 12, Value = "restricted-beta", Other = "B1" },
             AllowedPath = new ApplyValidationPathData { Id = 22, Value = "allowed-beta", Other = "B2" }
         };
         var item3 = new ApplyValidationItem
         {
-            Id = 3, Name = "Alpha", Amount = 30, NotSelectableName = "S3",
+            Id = 3, Name = "Alpha", Amount = 30, NotSelectableName = "S3", NotSortableName = "O3",
             RestrictedName = "R3", RestrictedAmount = 300,
             RestrictedPath = new ApplyValidationPathData { Id = 13, Value = "restricted-gamma", Other = "C1" },
             AllowedPath = new ApplyValidationPathData { Id = 23, Value = "allowed-gamma", Other = "C2" }

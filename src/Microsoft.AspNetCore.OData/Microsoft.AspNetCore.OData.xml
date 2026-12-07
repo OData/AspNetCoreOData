@@ -14516,6 +14516,29 @@
             The validation settings whose operator/function allow-lists and node-count/depth limits are enforced.
             </param>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.QueryNodeRestrictionValidator.ValidatePropertyRestrictions(Microsoft.OData.UriParser.Aggregation.ApplyClause,Microsoft.AspNetCore.OData.Query.ODataQueryContext,Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings)">
+            <summary>
+            Validates only model property restrictions in an already-parsed nested <see cref="T:Microsoft.OData.UriParser.Aggregation.ApplyClause"/>.
+            </summary>
+            <param name="applyClause">The nested apply clause to validate.</param>
+            <param name="context">The nested query context.</param>
+            <param name="validationSettings">The settings whose existing nested-expression depth policy is preserved.</param>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.QueryNodeRestrictionValidator.ValidatePropertyRestrictions(Microsoft.OData.UriParser.QueryNode,Microsoft.AspNetCore.OData.Query.ODataQueryContext,System.Boolean,System.Boolean,System.Boolean)">
+            <summary>
+            Validates only the property restrictions in a parsed query expression.
+            </summary>
+            <remarks>
+            This traversal intentionally does not apply operator/function allow-lists, node-count limits,
+            function-call depth limits, or lambda-depth limits. Callers that already validate those policies
+            can enforce property restrictions without broadening the policies for their query option.
+            </remarks>
+            <param name="node">The query node to validate. A <c>null</c> node is a no-op.</param>
+            <param name="context">The query context used to resolve the model and query configurations.</param>
+            <param name="checkFilterable">Whether to enforce filterability restrictions.</param>
+            <param name="checkSelectable">Whether to enforce selectability restrictions.</param>
+            <param name="checkSortable">Whether to enforce sortability restrictions.</param>
+        </member>
         <member name="T:Microsoft.AspNetCore.OData.Query.Validator.QueryValidatorContext">
             <summary>
             The base for validator context.
