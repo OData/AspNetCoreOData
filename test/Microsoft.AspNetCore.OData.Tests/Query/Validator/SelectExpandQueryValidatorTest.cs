@@ -319,7 +319,7 @@ public class SelectExpandQueryValidatorTest
 
         try
         {
-            CustomUriFunctions.AddCustomUriFunction(customFunctionName, signature);
+            CustomUriFunctions.AddCustomUriFunction(context.Model, customFunctionName, signature);
             var option = new SelectExpandQueryOption(
                 null,
                 $"Contacts($apply=aggregate(Tags with {customFunctionName} as UnionTags))",
@@ -336,7 +336,7 @@ public class SelectExpandQueryValidatorTest
         }
         finally
         {
-            CustomUriFunctions.RemoveCustomUriFunction(customFunctionName);
+            CustomUriFunctions.RemoveCustomUriFunction(context.Model, customFunctionName);
         }
     }
 
