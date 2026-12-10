@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.OData.Abstracts;
 using Microsoft.AspNetCore.OData.Edm;
@@ -20,6 +21,26 @@ namespace Microsoft.AspNetCore.OData.Tests.Edm
     public class EdmClrTypeMapExtensionsTests
     {
         [Fact]
+    public void DeepGenericNameUsesOutputProportionalAllocation()
+    {
+        const int depth = 128;
+        Type type = typeof(int);
+        for (int i = 0; i < depth; i++)
+        {
+            type = typeof(List<>).MakeGenericType(type);
+        }
+
+        string expected = string.Concat(Enumerable.Repeat("List_1Of", depth)) + "Int32";
+        Assert.Equal(expected, type.EdmName());
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        string actual = type.EdmName();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(expected, actual);
+        Assert.Equal(type.Namespace + "." + expected, type.EdmFullName());
+        Assert.True(allocated < 32L * expected.Length + 4096, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
         public void GetEdmPrimitiveTypeReference_Calls_GetPrimitiveTypeOnMapper()
         {
             // Arrange
@@ -216,10 +237,14 @@ namespace Microsoft.AspNetCore.OData.Tests.Edm
         [InlineData(typeof(IEnumerable<int>), "IEnumerable_1OfInt32")]
         [InlineData(typeof(IEnumerable<Func<int, string>>), "IEnumerable_1OfFunc_2OfInt32_String")]
         [InlineData(typeof(List<Func<int, string>>), "List_1OfFunc_2OfInt32_String")]
+    [InlineData(typeof(Dictionary<List<int>, Tuple<string, List<Guid>>>), "Dictionary_2OfList_1OfInt32_Tuple_2OfString_List_1OfGuid")]
+    [InlineData(typeof(Dictionary<,>), "Dictionary_2OfTKey_TValue")]
+    [InlineData(typeof(int[]), "Int32[]")]
         public void EdmFullName(Type clrType, string expectedName)
         {
             // Arrange & Act & Assert
             Assert.Equal(expectedName, clrType.EdmName());
+        Assert.Equal(string.Concat(clrType.Namespace, ".", expectedName), clrType.EdmFullName());
         }
     }
 }
