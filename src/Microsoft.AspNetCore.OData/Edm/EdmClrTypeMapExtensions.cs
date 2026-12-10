@@ -6,9 +6,9 @@
 //------------------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Contracts;
-using System.Globalization;
-using System.Linq;
+using System.Text;
 using Microsoft.AspNetCore.OData.Abstracts;
 using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
@@ -160,7 +160,15 @@ internal static class EdmClrTypeMapExtensions
 
     internal static string EdmFullName(this Type clrType)
     {
-        return String.Format(CultureInfo.InvariantCulture, "{0}.{1}", clrType.Namespace, clrType.EdmName());
+        if (!clrType.IsGenericType)
+        {
+            return string.Concat(clrType.Namespace, ".", clrType.Name);
+        }
+
+        StringBuilder builder = new StringBuilder(clrType.Namespace);
+        builder.Append('.');
+        AppendClrTypeName(builder, clrType);
+        return builder.ToString();
     }
 
     // Mangle the invalid EDM literal Type.FullName (System.Collections.Generic.IEnumerable`1[[System.Int32, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]])
@@ -180,13 +188,50 @@ internal static class EdmClrTypeMapExtensions
         {
             return type.Name;
         }
-        else
+        StringBuilder builder = new StringBuilder();
+        AppendClrTypeName(builder, type);
+        return builder.ToString();
+    }
+
+    private static void AppendClrTypeName(StringBuilder builder, Type type)
+    {
+        // Preserve the recursive name grammar without rebuilding already-emitted argument names.
+        Stack<(Type[] Arguments, int NextIndex)> pending = new Stack<(Type[] Arguments, int NextIndex)>();
+        while (true)
         {
-            return String.Format(
-                CultureInfo.InvariantCulture,
-                "{0}Of{1}",
-                type.Name.Replace('`', '_'),
-                String.Join("_", type.GetGenericArguments().Select(t => MangleClrTypeName(t))));
+            if (type.IsGenericType)
+            {
+                foreach (char character in type.Name)
+                {
+                    builder.Append(character == '`' ? '_' : character);
+                }
+
+                builder.Append("Of");
+                Type[] arguments = type.GetGenericArguments();
+                pending.Push((arguments, 1));
+                type = arguments[0];
+                continue;
+            }
+
+            builder.Append(type.Name);
+            bool hasNext = false;
+            while (pending.Count != 0)
+            {
+                (Type[] arguments, int nextIndex) = pending.Pop();
+                if (nextIndex < arguments.Length)
+                {
+                    builder.Append('_');
+                    type = arguments[nextIndex];
+                    pending.Push((arguments, nextIndex + 1));
+                    hasNext = true;
+                    break;
+                }
+            }
+
+            if (!hasNext)
+            {
+                return;
+            }
         }
     }
 }
