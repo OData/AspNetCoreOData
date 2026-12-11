@@ -33,6 +33,8 @@ namespace Microsoft.AspNetCore.OData.Query
         /// <summary>Name for <see cref="IAggregationPropertyContainer{TWrapper, TContainer}.Next"/> property.</summary>
         public const string AggregationPropertyContainerNextProperty = "Next";
 
+    public const string AggregationPropertyContainerNext1Property = "Next1";
+
         /// <summary>Name for <see cref="IFlatteningWrapper{T}.Source"/> property.</summary>
         public const string FlatteningWrapperSourceProperty = "Source";
 

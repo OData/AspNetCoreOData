@@ -1727,6 +1727,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
             string nameToAdd = null;
             Type resultType = null;
             MemberInitExpression nextExpression = null;
+        MemberInitExpression next1Expression = null;
             Expression nestedExpression = null;
             foreach (MemberAssignment expr in expression.Bindings.OfType<MemberAssignment>())
             {
@@ -1735,6 +1736,10 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
                 {
                     nextExpression = initExpr;
                 }
+            else if (initExpr != null && expr.Member.Name == QueryConstants.AggregationPropertyContainerNext1Property && typeof(AggregationPropertyContainer).IsAssignableFrom(expression.Type))
+            {
+                next1Expression = initExpr;
+            }
                 else if (expr.Member.Name == QueryConstants.AggregationPropertyContainerNameProperty)
                 {
                     nameToAdd = (expr.Expression as ConstantExpression).Value as string;
@@ -1774,6 +1779,12 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
             {
                 CollectAssignments(flattenPropertyContainer, Expression.Property(source, QueryConstants.AggregationPropertyContainerNextProperty), nextExpression, prefix);
             }
+
+        if (next1Expression != null)
+        {
+            Expression defaultContainer = Expression.Convert(source, typeof(AggregationPropertyContainer));
+            CollectAssignments(flattenPropertyContainer, Expression.Property(defaultContainer, QueryConstants.AggregationPropertyContainerNext1Property), next1Expression, prefix);
+        }
 
             if (nestedExpression != null)
             {
