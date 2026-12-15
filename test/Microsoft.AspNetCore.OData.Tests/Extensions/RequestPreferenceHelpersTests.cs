@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.Extensions.Primitives;
@@ -16,6 +17,64 @@ namespace Microsoft.AspNetCore.OData.Tests.Extensions;
 
 public class RequestPreferenceHelpersTests
 {
+    [Theory]
+    [InlineData("", false, -1)]
+    [InlineData("maxpagesize=", false, -1)]
+    [InlineData("maxpagesize=0", false, 0)]
+    [InlineData("maxpagesize=1", true, 1)]
+    [InlineData("maxpagesize=2147483647", true, int.MaxValue)]
+    [InlineData("maxpagesize=2147483648", false, -1)]
+    [InlineData("maxpagesize=12.4", true, 12)]
+    [InlineData("maxpagesize=12text", true, 12)]
+    [InlineData("maxpagesize=+2", false, -1)]
+    [InlineData("maxpagesize= 2", false, -1)]
+    [InlineData("maxpagesize=\u0661", false, -1)]
+    [InlineData("MAXPAGESIZE=2", true, 2)]
+    [InlineData("odata.maxpagesize=3", true, 3)]
+    [InlineData("maxpagesize=0,odata.maxpagesize=3", false, 0)]
+    public void PageSizePreferencePreservesNumericPrefix(string preference, bool expected, int expectedSize)
+    {
+        var headers = new HeaderDictionary { ["Prefer"] = preference };
+        Assert.Equal(expected, RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size));
+        Assert.Equal(expectedSize, size);
+    }
+
+    [Fact]
+    public void PageSizePreferencePreservesCurrentCultureSigns()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.PositiveSign = "1";
+            culture.NumberFormat.NegativeSign = "\u0661";
+            CultureInfo.CurrentCulture = culture;
+            var headers = new HeaderDictionary { ["Prefer"] = "maxpagesize=123" };
+            Assert.True(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size));
+            Assert.Equal(23, size);
+            headers["Prefer"] = "maxpagesize=\u06612";
+            Assert.False(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out size));
+            Assert.Equal(-1, size);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
+    public void PageSizePreferenceDoesNotAllocateDigitStrings()
+    {
+        var headers = new HeaderDictionary { ["Prefer"] = "maxpagesize=" + new string('0', 4096) + "7" };
+        Assert.True(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out _));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool result = RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(result);
+        Assert.Equal(7, size);
+        Assert.True(allocated < 4096, $"Allocated {allocated} bytes.");
+    }
+
     [Fact]
     public void RequestPrefersMaxPageSize_ReturnsFalse_WithPreferHeader()
     {
