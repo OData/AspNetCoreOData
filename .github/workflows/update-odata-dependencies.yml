@@ -1,0 +1,110 @@
+name: Update OData dependencies
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-odata-dependencies
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update ${{ matrix.branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - branch: main
+            sdk: 8.0.x
+          - branch: release-8.x
+            sdk: |
+              3.1.x
+              5.0.x
+              6.0.x
+              8.0.x
+          - branch: dev-10.x
+            sdk: 10.0.x
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out automation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: automation
+          persist-credentials: false
+      - name: Check out target branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.branch }}
+          path: target
+          persist-credentials: false
+      - name: Install .NET SDKs
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Find dependency and date-code updates
+        id: update
+        run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props
+      - name: Restore all target frameworks
+        if: steps.update.outputs.changed == 'true'
+        run: dotnet restore target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
+      - name: Open maintenance pull request
+        if: steps.update.outputs.changed == 'true'
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ matrix.branch }}
+          UPDATE_SUMMARY: ${{ steps.update.outputs.summary }}
+          VERSION_SUFFIX: ${{ steps.update.outputs.version-suffix }}
+          UPDATE_BODY: ${{ steps.update.outputs.body }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $branch = "auto/update-odata-dependencies-$env:TARGET_BRANCH-$env:VERSION_SUFFIX"
+          $existing = gh pr list --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --state all --json url --jq '.[0].url'
+          if ($existing) {
+              Write-Host "Leaving existing maintenance PR unchanged: $existing"
+              exit 0
+          }
+
+          $files = @(git diff --name-only)
+          if ($files.Count -eq 0 -or @($files | Where-Object { $_ -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets") }).Count -gt 0) {
+              throw "Expected only dependency or date-code changes."
+          }
+
+          $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+          $remote = git @gitAuth ls-remote --heads origin "refs/heads/$branch"
+          if ($remote) {
+              git @gitAuth fetch origin "refs/heads/$branch"
+              $publishedFiles = @(git diff --name-only HEAD...FETCH_HEAD)
+              if (@(Compare-Object $files $publishedFiles).Count -gt 0) {
+                  throw "Existing update branch changes different files: $branch"
+              }
+              foreach ($file in $files) {
+                  $published = (git show "FETCH_HEAD:$file") -join "`n"
+                  $validated = (Get-Content -LiteralPath $file) -join "`n"
+                  if ($published -cne $validated) {
+                      throw "Existing update branch differs from the validated update: $branch"
+                  }
+              }
+          }
+          else {
+              git switch -c $branch
+              git add -- $files
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH"
+              git @gitAuth push origin "HEAD:refs/heads/$branch"
+          }
+
+          $body = "## Summary`n`n$env:UPDATE_BODY`n`n## Validation`n`nAll declared target frameworks of the main library restored successfully. Dependencies remain stable and within the configured ranges."
+          gh pr create --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body
