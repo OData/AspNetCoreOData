@@ -7,82 +7,72 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Get-LatestCommonVersion {
-    param(
-        [string[]] $PackageIds,
-        [version] $CurrentVersion,
-        [version] $MaximumVersion
-    )
+    param([string[]] $PackageIds, [version] $CurrentVersion, [version] $MaximumVersion)
 
     $commonVersions = $null
-
     foreach ($packageId in $PackageIds) {
-        $packageUrl = "$NuGetBaseUrl/$($packageId.ToLowerInvariant())/index.json"
         $versions = @(
-            (Invoke-RestMethod $packageUrl).versions |
+            (Invoke-RestMethod -Uri "$NuGetBaseUrl/$($packageId.ToLowerInvariant())/index.json" -TimeoutSec 60).versions |
                 Where-Object { $_ -match "^\d+(?:\.\d+){1,3}$" } |
                 ForEach-Object { [version] $_ } |
                 Where-Object { $_ -ge $CurrentVersion -and $_ -lt $MaximumVersion }
         )
-
-        $commonVersions = if ($null -eq $commonVersions) {
-            $versions
+        if ($null -eq $commonVersions) {
+            $commonVersions = $versions
         }
         else {
-            @($commonVersions | Where-Object { $versions -contains $_ })
+            $commonVersions = @($commonVersions | Where-Object { $versions -contains $_ })
         }
     }
 
-    $latestVersion = $commonVersions | Sort-Object -Descending | Select-Object -First 1
-    if ($null -eq $latestVersion) {
+    $latest = $commonVersions | Sort-Object -Descending | Select-Object -First 1
+    if ($null -eq $latest) {
         throw "No stable version shared by $($PackageIds -join ', ') was found in [$CurrentVersion, $MaximumVersion)."
     }
 
-    return $latestVersion
+    return $latest
 }
 
-function Get-MaximumVersion {
-    param([string] $DependencyRange)
-
-    if ($DependencyRange -notmatch ",\s*(?<Maximum>[^\)]+)\)$") {
-        throw "Invalid dependency range: $DependencyRange"
+$content = Get-Content -LiteralPath $PackagesFile -Raw
+[xml] $packages = $content
+$changes = @()
+foreach ($family in @(
+    @{ Name = "ODataLib"; Prefix = "ODataLib"; Slug = "odatalib"; Packages = @("Microsoft.OData.Core", "Microsoft.OData.Edm", "Microsoft.Spatial") },
+    @{ Name = "ModelBuilder"; Prefix = "ODataModelBuilder"; Slug = "modelbuilder"; Packages = @("Microsoft.OData.ModelBuilder") }
+)) {
+    $property = "$($family.Prefix)PackageVersion"
+    $nodes = $packages.SelectNodes("/Project/PropertyGroup/$property")
+    $ranges = $packages.SelectNodes("/Project/PropertyGroup/$($family.Prefix)PackageDependency")
+    if ($nodes.Count -ne 1 -or $ranges.Count -ne 1) {
+        throw "Expected exactly one $property and dependency range."
     }
 
-    return [version] $Matches["Maximum"]
+    $rangePattern = '^\[\$\(' + [regex]::Escape($property) + '\),\s*(?<Maximum>\d+(?:\.\d+){1,3})\)$'
+    if ($ranges[0].InnerText -notmatch $rangePattern) {
+        throw "Invalid dependency range for $property."
+    }
+
+    $maximum = [version] $Matches["Maximum"]
+    $previous = [version] $nodes[0].InnerText
+    if ($previous -ge $maximum) { throw "$property is outside its configured range." }
+    $latest = Get-LatestCommonVersion -PackageIds $family.Packages -CurrentVersion $previous -MaximumVersion $maximum
+    Write-Host "$($family.Name): $previous -> $latest"
+    if ($latest -ne $previous) {
+        $content = [regex]::Replace($content, "(<$property>)[^<]+", "`${1}$latest")
+        $changes += @{ Name = $family.Name; Packages = $family.Packages -join ", "; Previous = $previous; Version = $latest; Slug = $family.Slug }
+    }
 }
 
-[xml] $packages = Get-Content $PackagesFile
-$properties = $packages.Project.PropertyGroup
-$originalContent = Get-Content $PackagesFile -Raw
-
-$previousODataLibVersion = [version] $properties.ODataLibPackageVersion
-$previousModelBuilderVersion = [version] $properties.ODataModelBuilderPackageVersion
-
-$odataLibVersion = Get-LatestCommonVersion `
-    -PackageIds @("Microsoft.OData.Core", "Microsoft.OData.Edm", "Microsoft.Spatial") -CurrentVersion $previousODataLibVersion -MaximumVersion (Get-MaximumVersion $properties.ODataLibPackageDependency)
-$modelBuilderVersion = Get-LatestCommonVersion `
-    -PackageIds @("Microsoft.OData.ModelBuilder") -CurrentVersion $previousModelBuilderVersion -MaximumVersion (Get-MaximumVersion $properties.ODataModelBuilderPackageDependency)
-
-$updatedContent = [regex]::Replace(
-    $originalContent, "(<ODataLibPackageVersion>)[^<]+", "`${1}$odataLibVersion", 1)
-$updatedContent = [regex]::Replace(
-    $updatedContent, "(<ODataModelBuilderPackageVersion>)[^<]+", "`${1}$modelBuilderVersion", 1)
-$odataLibChanged = $odataLibVersion -ne $previousODataLibVersion
-$modelBuilderChanged = $modelBuilderVersion -ne $previousModelBuilderVersion
-$changed = $odataLibChanged -or $modelBuilderChanged
-
-if ($changed) {
-    Set-Content $PackagesFile $updatedContent -NoNewline
+if ($changes.Count -gt 0) {
+    Set-Content -LiteralPath $PackagesFile -Value $content -NoNewline -Encoding utf8
 }
-
-Write-Host "ODataLib: $previousODataLibVersion -> $odataLibVersion"
-Write-Host "ModelBuilder: $previousModelBuilderVersion -> $modelBuilderVersion"
 
 if ($env:GITHUB_OUTPUT) {
-    "changed=$($changed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-    "odata-lib-changed=$($odataLibChanged.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-    "previous-odata-lib-version=$previousODataLibVersion" >> $env:GITHUB_OUTPUT
-    "odata-lib-version=$odataLibVersion" >> $env:GITHUB_OUTPUT
-    "model-builder-changed=$($modelBuilderChanged.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-    "previous-model-builder-version=$previousModelBuilderVersion" >> $env:GITHUB_OUTPUT
-    "model-builder-version=$modelBuilderVersion" >> $env:GITHUB_OUTPUT
+    "changed=$($changes.Count -gt 0)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+    "summary=Update $(($changes | ForEach-Object { "$($_.Name) to $($_.Version)" }) -join ' and ')" >> $env:GITHUB_OUTPUT
+    "version-suffix=$(($changes | ForEach-Object { "$($_.Slug)-$($_.Version)" }) -join '-')" >> $env:GITHUB_OUTPUT
+    "body<<DEPENDENCY_CHANGES" >> $env:GITHUB_OUTPUT
+    "| Dependency | Previous | Updated |`n| --- | --- | --- |" >> $env:GITHUB_OUTPUT
+    $changes | ForEach-Object { "| $($_.Packages) | ``$($_.Previous)`` | ``$($_.Version)`` |" } >> $env:GITHUB_OUTPUT
+    "DEPENDENCY_CHANGES" >> $env:GITHUB_OUTPUT
 }

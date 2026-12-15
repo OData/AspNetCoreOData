@@ -6,8 +6,7 @@ on:
     - cron: "17 7 * * 1"
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: update-odata-dependencies
@@ -15,138 +14,87 @@ concurrency:
 
 jobs:
   update:
-    name: Update ${{ matrix.target-branch }}
+    name: Update ${{ matrix.branch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
-        target-branch:
-          - main
-          - dev-10.x
-
+        include:
+          - branch: main
+            sdk: 8.0.x
+          - branch: release-8.x
+            sdk: |
+              3.1.x
+              5.0.x
+              6.0.x
+              8.0.x
+          - branch: dev-10.x
+            sdk: 10.0.x
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Check out automation
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: automation
-
+          persist-credentials: false
       - name: Check out target branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ matrix.target-branch }}
-          fetch-depth: 0
+          ref: ${{ matrix.branch }}
           path: target
-
-      - name: Determine .NET SDK
-        id: framework
-        shell: pwsh
-        run: |
-          [xml] $project = Get-Content target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
-          $propertyGroups = $project.Project.PropertyGroup
-          $targetFrameworks = @(
-              @($propertyGroups.TargetFramework) + @($propertyGroups.TargetFrameworks) |
-                  ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } |
-                  Where-Object { $_ } | Select-Object -Unique
-          )
-          $dotnetVersions = @(
-              $targetFrameworks |
-                  ForEach-Object { if ($_ -match '^net(?<Major>\d+)\.') { "$($Matches['Major']).0.x" } } |
-                  Sort-Object -Unique
-          )
-
-          if ($dotnetVersions.Count -eq 0) { throw "No supported TargetFramework was found." }
-
-          "target-frameworks=$($targetFrameworks -join ', ')" >> $env:GITHUB_OUTPUT
-          "dotnet-versions<<EOF" >> $env:GITHUB_OUTPUT
-          $dotnetVersions >> $env:GITHUB_OUTPUT
-          "EOF" >> $env:GITHUB_OUTPUT
-
-      - name: Install .NET SDK
-        uses: actions/setup-dotnet@v4
+          persist-credentials: false
+      - name: Install .NET SDKs
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: ${{ steps.framework.outputs['dotnet-versions'] }}
-
-      - name: Find stable compatible dependency versions
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Find stable dependency updates
         id: update
-        shell: pwsh
-        run: |
-          ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props
-
-      - name: Verify dependency compatibility
+        run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props
+      - name: Restore all target frameworks
         if: steps.update.outputs.changed == 'true'
         run: dotnet restore target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
-
-      - name: Create or update pull request
+      - name: Open dependency pull request
         if: steps.update.outputs.changed == 'true'
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_BRANCH: ${{ matrix.target-branch }}
-          TARGET_FRAMEWORKS: ${{ steps.framework.outputs['target-frameworks'] }}
-          ODATA_LIB_CHANGED: ${{ steps.update.outputs['odata-lib-changed'] }}
-          PREVIOUS_ODATA_LIB_VERSION: ${{ steps.update.outputs['previous-odata-lib-version'] }}
-          ODATA_LIB_VERSION: ${{ steps.update.outputs['odata-lib-version'] }}
-          MODEL_BUILDER_CHANGED: ${{ steps.update.outputs['model-builder-changed'] }}
-          PREVIOUS_MODEL_BUILDER_VERSION: ${{ steps.update.outputs['previous-model-builder-version'] }}
-          MODEL_BUILDER_VERSION: ${{ steps.update.outputs['model-builder-version'] }}
-        shell: bash
+          TARGET_BRANCH: ${{ matrix.branch }}
+          UPDATE_SUMMARY: ${{ steps.update.outputs.summary }}
+          VERSION_SUFFIX: ${{ steps.update.outputs.version-suffix }}
+          UPDATE_BODY: ${{ steps.update.outputs.body }}
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $branch = "auto/update-odata-dependencies-$env:TARGET_BRANCH-$env:VERSION_SUFFIX"
+          $existing = gh pr list --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --state all --json url --jq '.[0].url'
+          if ($existing) {
+              Write-Host "Leaving existing dependency PR unchanged: $existing"
+              exit 0
+          }
 
-          branch_versions=()
-          changes=()
-          rows=""
+          $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+          $remote = git @gitAuth ls-remote --heads origin "refs/heads/$branch"
+          if ($remote) {
+              git @gitAuth fetch origin "refs/heads/$branch"
+              $files = @(git diff --name-only HEAD...FETCH_HEAD)
+              $published = (git show FETCH_HEAD:Directory.Packages.props) -join "`n"
+              $validated = (Get-Content Directory.Packages.props) -join "`n"
+              if ($files.Count -ne 1 -or $files[0] -ne "Directory.Packages.props" -or $published -cne $validated) {
+                  throw "Existing update branch differs from the validated dependency update: $branch"
+              }
+          }
+          else {
+              git switch -c $branch
+              git add -- Directory.Packages.props
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH"
+              git @gitAuth push origin "HEAD:refs/heads/$branch"
+          }
 
-          if [[ "${ODATA_LIB_CHANGED}" == "true" ]]; then
-            branch_versions+=("odatalib-${ODATA_LIB_VERSION}")
-            changes+=("ODataLib to ${ODATA_LIB_VERSION}")
-            rows+="| Microsoft.OData.Core, Microsoft.OData.Edm, Microsoft.Spatial | \`${PREVIOUS_ODATA_LIB_VERSION}\` | \`${ODATA_LIB_VERSION}\` |"$'\n'
-          fi
-
-          if [[ "${MODEL_BUILDER_CHANGED}" == "true" ]]; then
-            branch_versions+=("modelbuilder-${MODEL_BUILDER_VERSION}")
-            changes+=("ModelBuilder to ${MODEL_BUILDER_VERSION}")
-            rows+="| Microsoft.OData.ModelBuilder | \`${PREVIOUS_MODEL_BUILDER_VERSION}\` | \`${MODEL_BUILDER_VERSION}\` |"$'\n'
-          fi
-
-          branch_suffix="${TARGET_BRANCH//[^a-zA-Z0-9-]/-}"
-          version_suffix="$(IFS=-; printf '%s' "${branch_versions[*]}")"
-          update_branch_name="auto/update-odata-dependencies-${branch_suffix}-${version_suffix}"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "${update_branch_name}"
-          git add Directory.Packages.props
-          git commit -m "chore: update OData dependencies for ${TARGET_BRANCH}"
-
-          git fetch origin "${update_branch_name}:refs/remotes/origin/${update_branch_name}" || true
-          git push --force-with-lease origin "HEAD:refs/heads/${update_branch_name}"
-
-          title="Update ${changes[0]}"
-          if [[ "${#changes[@]}" -eq 2 ]]; then
-            title+=" and ${changes[1]}"
-          fi
-          title+=" on ${TARGET_BRANCH}"
-          body_file="${RUNNER_TEMP}/odata-dependency-pr.md"
-          cat > "${body_file}" <<EOF
-          ## Summary
-
-          | Dependency | Previous | Updated |
-          | --- | --- | --- |
-          ${rows}
-
-          ## Validation
-
-          Restored \`${TARGET_FRAMEWORKS}\` after updating the listed stable dependencies within their configured ranges.
-          EOF
-
-          existing_pr="$(gh pr list \
-            --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${update_branch_name}" --state open --json number --jq '.[0].number')"
-
-          if [[ -z "${existing_pr}" ]]; then
-            gh pr create \
-              --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${update_branch_name}" --title "${title}" --body-file "${body_file}"
-          else
-            gh pr edit "${existing_pr}" \
-              --repo "${GITHUB_REPOSITORY}" --title "${title}" --body-file "${body_file}"
-          fi
+          $body = "$env:UPDATE_BODY`n`nAll declared target frameworks of the main library restored successfully using stable versions within the configured ranges."
+          gh pr create --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body
