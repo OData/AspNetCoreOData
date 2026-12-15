@@ -7,12 +7,6 @@
     <VersionRelease Condition="'$(VersionRelease)' == ''"></VersionRelease>
   </PropertyGroup>
   
-    <!-- For NuGet Package Dependencies -->
-  <PropertyGroup>
-    <ODataLibPackageDependency>[7.21.6, 8.0.0)</ODataLibPackageDependency>
-    <ODataModelBuilderPackageDependency>[1.0.9, 2.0.0)</ODataModelBuilderPackageDependency>
-  </PropertyGroup>
-
   <!--
     The revision number is a date code. Note that this only work for 6 years before the year part (year minus 2022)
     overflows the UInt16. The system conversion below will throw errors when this happens.
