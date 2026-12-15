@@ -27,6 +27,23 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.ServerSidePaging;
 
 public class ServerSidePagingTests : WebApiTestBase<ServerSidePagingTests>
 {
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 5)]
+    public async Task LongPagePreferencePreservesConfiguredPaging(bool leadingZeroes, int expectedCount)
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/prefix/ServerSidePagingCustomers");
+        string value = leadingZeroes ? new string('0', 4096) + "2" : new string('9', 4096);
+        request.Headers.TryAddWithoutValidation("Prefer", "odata.maxpagesize=" + value);
+        using var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JObject.Parse(text);
+        Assert.Equal(expectedCount, Assert.IsType<JArray>(body["value"]).Count);
+        Assert.EndsWith("ServerSidePagingCustomers?$skip=" + expectedCount, (string)body["@odata.nextLink"]);
+    }
+
     public ServerSidePagingTests(WebApiTestFixture<ServerSidePagingTests> fixture)
         : base(fixture)
     {
