@@ -53,13 +53,13 @@ jobs:
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: ${{ matrix.sdk }}
-      - name: Find stable dependency updates
+      - name: Find dependency and date-code updates
         id: update
         run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props
       - name: Restore all target frameworks
         if: steps.update.outputs.changed == 'true'
         run: dotnet restore target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
-      - name: Open dependency pull request
+      - name: Open maintenance pull request
         if: steps.update.outputs.changed == 'true'
         working-directory: target
         env:
@@ -74,27 +74,37 @@ jobs:
           $branch = "auto/update-odata-dependencies-$env:TARGET_BRANCH-$env:VERSION_SUFFIX"
           $existing = gh pr list --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --state all --json url --jq '.[0].url'
           if ($existing) {
-              Write-Host "Leaving existing dependency PR unchanged: $existing"
+              Write-Host "Leaving existing maintenance PR unchanged: $existing"
               exit 0
+          }
+
+          $files = @(git diff --name-only)
+          if ($files.Count -eq 0 -or @($files | Where-Object { $_ -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets") }).Count -gt 0) {
+              throw "Expected only dependency or date-code changes."
           }
 
           $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
           $remote = git @gitAuth ls-remote --heads origin "refs/heads/$branch"
           if ($remote) {
               git @gitAuth fetch origin "refs/heads/$branch"
-              $files = @(git diff --name-only HEAD...FETCH_HEAD)
-              $published = (git show FETCH_HEAD:Directory.Packages.props) -join "`n"
-              $validated = (Get-Content Directory.Packages.props) -join "`n"
-              if ($files.Count -ne 1 -or $files[0] -ne "Directory.Packages.props" -or $published -cne $validated) {
-                  throw "Existing update branch differs from the validated dependency update: $branch"
+              $publishedFiles = @(git diff --name-only HEAD...FETCH_HEAD)
+              if (@(Compare-Object $files $publishedFiles).Count -gt 0) {
+                  throw "Existing update branch changes different files: $branch"
+              }
+              foreach ($file in $files) {
+                  $published = (git show "FETCH_HEAD:$file") -join "`n"
+                  $validated = (Get-Content -LiteralPath $file) -join "`n"
+                  if ($published -cne $validated) {
+                      throw "Existing update branch differs from the validated update: $branch"
+                  }
               }
           }
           else {
               git switch -c $branch
-              git add -- Directory.Packages.props
+              git add -- $files
               git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH"
               git @gitAuth push origin "HEAD:refs/heads/$branch"
           }
 
-          $body = "$env:UPDATE_BODY`n`nAll declared target frameworks of the main library restored successfully using stable versions within the configured ranges."
+          $body = "## Summary`n`n$env:UPDATE_BODY`n`n## Validation`n`nAll declared target frameworks of the main library restored successfully. Dependencies remain stable and within the configured ranges."
           gh pr create --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body

@@ -63,8 +63,37 @@ foreach ($family in @(
     }
 }
 
-if ($changes.Count -gt 0) {
+$packagesChanged = $changes.Count -gt 0
+$settingsFile = Join-Path (Get-Item -LiteralPath $PackagesFile).Directory.FullName "tool/builder.versions.settings.targets"
+$settingsContent = Get-Content -LiteralPath $settingsFile -Raw
+[xml] $settings = $settingsContent
+$yearNodes = $settings.SelectNodes("/Project/PropertyGroup/VersionStartYear")
+$years = @($yearNodes | ForEach-Object InnerText | Select-Object -Unique)
+if ($years.Count -ne 1 -or $years[0] -notmatch "^\d{4}$") {
+    throw "Expected matching literal VersionStartYear defaults."
+}
+
+$previousYear = [int] $years[0]
+$currentYear = (Get-Date).Year
+$settingsChanged = ($currentYear - $previousYear) -ge 5
+if ($settingsChanged) {
+    $nextYear = $currentYear - 1
+    $commentPattern = '(year minus )\d{4}'
+    if ([regex]::Matches($settingsContent, $commentPattern).Count -ne 1) {
+        throw "Expected exactly one date-code year comment."
+    }
+
+    $settingsContent = [regex]::Replace($settingsContent, '(<VersionStartYear\b[^>]*>)\d{4}(</VersionStartYear>)', "`${1}$nextYear`${2}")
+    $settingsContent = [regex]::Replace($settingsContent, $commentPattern, "`${1}$nextYear")
+    $changes += @{ Name = "VersionStartYear"; Packages = "VersionStartYear (tool/builder.versions.settings.targets)"; Previous = $previousYear; Version = $nextYear; Slug = "versionstartyear" }
+    Write-Host "VersionStartYear: $previousYear -> $nextYear"
+}
+
+if ($packagesChanged) {
     Set-Content -LiteralPath $PackagesFile -Value $content -NoNewline -Encoding utf8
+}
+if ($settingsChanged) {
+    Set-Content -LiteralPath $settingsFile -Value $settingsContent -NoNewline -Encoding utf8
 }
 
 if ($env:GITHUB_OUTPUT) {
@@ -72,7 +101,7 @@ if ($env:GITHUB_OUTPUT) {
     "summary=Update $(($changes | ForEach-Object { "$($_.Name) to $($_.Version)" }) -join ' and ')" >> $env:GITHUB_OUTPUT
     "version-suffix=$(($changes | ForEach-Object { "$($_.Slug)-$($_.Version)" }) -join '-')" >> $env:GITHUB_OUTPUT
     "body<<DEPENDENCY_CHANGES" >> $env:GITHUB_OUTPUT
-    "| Dependency | Previous | Updated |`n| --- | --- | --- |" >> $env:GITHUB_OUTPUT
+    "| Component | Previous | Updated |`n| --- | --- | --- |" >> $env:GITHUB_OUTPUT
     $changes | ForEach-Object { "| $($_.Packages) | ``$($_.Previous)`` | ``$($_.Version)`` |" } >> $env:GITHUB_OUTPUT
     "DEPENDENCY_CHANGES" >> $env:GITHUB_OUTPUT
 }
