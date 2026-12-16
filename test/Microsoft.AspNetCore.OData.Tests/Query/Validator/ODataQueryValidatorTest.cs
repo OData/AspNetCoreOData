@@ -569,6 +569,18 @@ public class ODataQueryValidatorTest
         Assert.Empty(errors);
     }
 
+    [Fact]
+    public void TryValidate_AcceptsExplicitlyAllowedDeltaToken()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$deltatoken=token", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { AllowedQueryOptions = AllowedQueryOptions.DeltaToken };
+
+        _validator.Validate(options, settings);
+        Assert.True(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Empty(errors);
+    }
+
     [Theory]
     [InlineData("$filter=Name eq")]
     [InlineData("$filter=MissingProperty eq 1")]
@@ -784,10 +796,12 @@ public class ODataQueryValidatorTest
         Assert.Equal(2, errors.Count());
     }
 
-    [Fact]
-    public void TryValidate_ValidatesCombinedProjectionOnce_AfterIndependentFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_ValidatesCombinedProjectionOnce_WithOrWithoutIndependentFailure(bool independentFailure)
     {
-        var request = RequestFactory.Create("Get", "http://localhost/?$top=2&$select=Name&$expand=Contacts", setupAction: null);
+        var request = RequestFactory.Create("Get", $"http://localhost/?$top={(independentFailure ? 2 : 1)}&$select=Name&$expand=Contacts", setupAction: null);
         var options = new ODataQueryOptions(_context, request);
         var settings = new ODataValidationSettings { MaxTop = 1 };
         var validator = new Mock<ISelectExpandQueryValidator>(MockBehavior.Strict);
@@ -795,7 +809,7 @@ public class ODataQueryValidatorTest
         options.SelectExpand.Validator = validator.Object;
 
         Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
-        Assert.Equal(2, errors.Count());
+        Assert.Equal(independentFailure ? 2 : 1, errors.Count());
         Assert.Equal("projection failure", errors.Last());
         validator.Verify(value => value.Validate(options.SelectExpand, settings), Times.Once());
         validator.VerifyNoOtherCalls();
