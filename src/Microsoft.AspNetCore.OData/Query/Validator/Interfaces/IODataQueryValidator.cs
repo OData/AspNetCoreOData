@@ -29,6 +29,5 @@ public interface IODataQueryValidator
     /// <param name="validationSettings">The validation settings.</param>
     /// <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
     /// <returns>True if the validation succeeded; otherwise, false.</returns>
-    bool TryValidate(ODataQueryOptions options, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(options, validationSettings), out validationErrors);
+    bool TryValidate(ODataQueryOptions options, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors);
 }
