@@ -42,7 +42,108 @@ public class ODataQueryValidator : IODataQueryValidator
     /// <param name="options">The OData query to validate.</param>
     /// <param name="validationSettings">The validation settings.</param>
     public virtual void Validate(ODataQueryOptions options, ODataValidationSettings validationSettings)
-        => ValidateCore(options, validationSettings, collectErrors: false);
+    {
+        if (options == null)
+        {
+            throw Error.ArgumentNull("options");
+        }
+
+        if (validationSettings == null)
+        {
+            throw Error.ArgumentNull("validationSettings");
+        }
+
+        // Validate each query options
+        if (options.Compute != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Compute, validationSettings.AllowedQueryOptions);
+            options.Compute.Validate(validationSettings);
+        }
+
+        if (options.Apply?.ApplyClause != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Apply, validationSettings.AllowedQueryOptions);
+            options.Apply.Validate(validationSettings);
+        }
+
+        if (options.Skip != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Skip, validationSettings.AllowedQueryOptions);
+            options.Skip.Validate(validationSettings);
+        }
+
+        if (options.Top != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Top, validationSettings.AllowedQueryOptions);
+            options.Top.Validate(validationSettings);
+        }
+
+        if (options.OrderBy != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.OrderBy, validationSettings.AllowedQueryOptions);
+            options.OrderBy.Validate(validationSettings);
+        }
+
+        if (options.Filter != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Filter, validationSettings.AllowedQueryOptions);
+            options.Filter.Validate(validationSettings);
+        }
+
+        if (options.Search != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Search, validationSettings.AllowedQueryOptions);
+            options.Search.Validate(validationSettings);
+        }
+
+        if (options.Count != null || options.Request.IsCountRequest())
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Count, validationSettings.AllowedQueryOptions);
+
+            if (options.Count != null)
+            {
+                options.Count.Validate(validationSettings);
+            }
+        }
+
+        if (options.SkipToken != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.SkipToken, validationSettings.AllowedQueryOptions);
+            options.SkipToken.Validate(validationSettings);
+        }
+
+        if (options.RawValues.Expand != null)
+        {
+            ValidateNotEmptyOrWhitespace(options.RawValues.Expand);
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Expand, validationSettings.AllowedQueryOptions);
+        }
+
+        if (options.RawValues.Select != null)
+        {
+            ValidateNotEmptyOrWhitespace(options.RawValues.Select);
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Select, validationSettings.AllowedQueryOptions);
+        }
+
+        if (options.SelectExpand != null)
+        {
+            options.SelectExpand.Validate(validationSettings);
+        }
+
+        if (options.RawValues.Format != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.Format, validationSettings.AllowedQueryOptions);
+        }
+
+        if (options.RawValues.SkipToken != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.SkipToken, validationSettings.AllowedQueryOptions);
+        }
+
+        if (options.RawValues.DeltaToken != null)
+        {
+            ValidateQueryOptionAllowed(AllowedQueryOptions.DeltaToken, validationSettings.AllowedQueryOptions);
+        }
+    }
 
     /// <summary>
     /// Attempts to validate independent query options and collects their validation errors.
@@ -59,26 +160,6 @@ public class ODataQueryValidator : IODataQueryValidator
             return TryValidateUsingValidate(options, validationSettings, out validationErrors);
         }
 
-        List<string> errors = ValidateCore(options, validationSettings, collectErrors: true);
-        validationErrors = errors is null ? Array.Empty<string>() : errors;
-        return errors is null;
-    }
-
-    private bool TryValidateUsingValidate(ODataQueryOptions options, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(options, validationSettings), out validationErrors);
-
-    private static List<string> ValidateCore(ODataQueryOptions options, ODataValidationSettings validationSettings, bool collectErrors)
-    {
-        if (options == null)
-        {
-            throw Error.ArgumentNull("options");
-        }
-
-        if (validationSettings == null)
-        {
-            throw Error.ArgumentNull("validationSettings");
-        }
-
         List<string> errors = null;
         bool validateSelectExpand = true;
         foreach (AllowedQueryOptions queryOption in ValidationOrder)
@@ -92,12 +173,6 @@ public class ODataQueryValidator : IODataQueryValidator
                         options.Compute.Validate(validationSettings);
                         break;
                     case AllowedQueryOptions.Apply when options.Apply != null:
-                        // Keep Validate's parse-first behavior, but reject disallowed TryValidate input before parsing.
-                        if (!collectErrors && options.Apply.ApplyClause == null)
-                        {
-                            break;
-                        }
-
                         ValidateQueryOptionAllowed(queryOption, validationSettings.AllowedQueryOptions);
                         if (options.Apply.ApplyClause != null)
                         {
@@ -150,7 +225,7 @@ public class ODataQueryValidator : IODataQueryValidator
                         break;
                 }
             }
-            catch (Exception exception) when (collectErrors && QueryValidatorHelpers.IsValidationException(exception))
+            catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
             {
                 (errors ??= new List<string>()).Add(exception.Message);
                 if (queryOption == AllowedQueryOptions.Select || queryOption == AllowedQueryOptions.Expand)
@@ -161,14 +236,18 @@ public class ODataQueryValidator : IODataQueryValidator
             }
         }
 
-        return errors;
+        validationErrors = errors is null ? Array.Empty<string>() : errors;
+        return errors is null;
     }
+
+    private bool TryValidateUsingValidate(ODataQueryOptions options, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
+        => QueryValidatorHelpers.TryValidate(() => Validate(options, validationSettings), out validationErrors);
 
     private static void ValidateQueryOptionAllowed(AllowedQueryOptions queryOption, AllowedQueryOptions allowed)
     {
         if ((queryOption & allowed) == AllowedQueryOptions.None)
         {
-            throw new ODataException(Error.Format(SRResources.NotAllowedQueryOption, queryOption, nameof(AllowedQueryOptions)));
+            throw new ODataException(Error.Format(SRResources.NotAllowedQueryOption, queryOption, "AllowedQueryOptions"));
         }
     }
 
