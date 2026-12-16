@@ -39,6 +39,42 @@ public class RequestPreferenceHelpersTests
         Assert.Equal(expectedSize, size);
     }
 
+    [Theory]
+    [InlineData("note=\"maxpagesize=1\", maxpagesize=500", 500)]
+    [InlineData("note=\"maxpagesize=1\", odata.maxpagesize=500", 500)]
+    [InlineData("note=\"maxpagesize=500\", maxpagesize=7", 7)]
+    [InlineData("maxpagesize=500, note=\"maxpagesize=1\"", 500)]
+    [InlineData("note=\"a, maxpagesize=1\", maxpagesize=500", 500)]
+    [InlineData("note=\"a\\\"maxpagesize=1\", maxpagesize=500", 500)]
+    public void PageSizePreferenceIgnoresNameInsideQuotedString(string preference, int expectedSize)
+    {
+        var headers = new HeaderDictionary { ["Prefer"] = preference };
+        Assert.True(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size));
+        Assert.Equal(expectedSize, size);
+    }
+
+    [Theory]
+    [InlineData("note=\"maxpagesize=1\"")]
+    [InlineData("note=\"odata.maxpagesize=1\"")]
+    [InlineData("note=\"maxpagesize=1\", note2=\"maxpagesize=2\"")]
+    public void PageSizePreferenceReturnsFalse_WhenNameOnlyAppearsInsideQuotedString(string preference)
+    {
+        var headers = new HeaderDictionary { ["Prefer"] = preference };
+        Assert.False(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size));
+        Assert.Equal(-1, size);
+    }
+
+    [Fact]
+    public void PageSizePreferenceFindsValue_InLaterPreferHeaderValue()
+    {
+        var headers = new HeaderDictionary
+        {
+            ["Prefer"] = new StringValues(new[] { "note=\"maxpagesize=1\"", "maxpagesize=500" })
+        };
+        Assert.True(RequestPreferenceHelpers.RequestPrefersMaxPageSize(headers, out int size));
+        Assert.Equal(500, size);
+    }
+
     [Fact]
     public void PageSizePreferencePreservesCurrentCultureSigns()
     {

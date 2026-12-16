@@ -66,21 +66,22 @@ internal static class RequestPreferenceHelpers
     private static int GetMaxPageSize(IEnumerable<string> preferences, string preferenceHeaderName)
     {
         const int Failed = -1;
-        string maxPageSize = preferences.FirstOrDefault(s => s.IndexOf(preferenceHeaderName, StringComparison.OrdinalIgnoreCase) >= 0);
-        if (String.IsNullOrEmpty(maxPageSize))
+        foreach (string preference in preferences)
         {
-            return Failed;
-        }
-        else
-        {
-            int index = maxPageSize.IndexOf(preferenceHeaderName, StringComparison.OrdinalIgnoreCase) + preferenceHeaderName.Length;
+            int matchIndex = IndexOfPreferenceName(preference, preferenceHeaderName);
+            if (matchIndex < 0)
+            {
+                continue;
+            }
+
+            int index = matchIndex + preferenceHeaderName.Length;
             int start = index;
             int length = 0;
             // A bare token (e.g. "Prefer: maxpagesize" with no "=value"), should not throw
-            if (index < maxPageSize.Length && maxPageSize[index++] == '=')
+            if (index < preference.Length && preference[index++] == '=')
             {
                 start = index;
-                while (index < maxPageSize.Length && Char.IsDigit(maxPageSize[index]))
+                while (index < preference.Length && Char.IsDigit(preference[index]))
                 {
                     index++;
                 }
@@ -90,12 +91,48 @@ internal static class RequestPreferenceHelpers
 
             int pageSize = -1;
             // Preserve the existing digit boundary and culture-sensitive parsing, including custom signs.
-            if (Int32.TryParse(maxPageSize.AsSpan(start, length), out pageSize))
+            if (Int32.TryParse(preference.AsSpan(start, length), out pageSize))
             {
                 return pageSize;
             }
+
+            return Failed;
         }
+
         return Failed;
+    }
+
+    // Returns the index of the first occurrence of the preference name that is not part of a quoted-string value,
+    // or -1 when the name only appears inside quoted strings.
+    private static int IndexOfPreferenceName(string preference, string preferenceHeaderName)
+    {
+        bool inQuotes = false;
+        for (int i = 0; i < preference.Length; i++)
+        {
+            char c = preference[i];
+            if (inQuotes)
+            {
+                if (c == '\\')
+                {
+                    // Skip the escaped character so an escaped quote does not end the quoted string.
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inQuotes = false;
+                }
+            }
+            else if (c == '"')
+            {
+                inQuotes = true;
+            }
+            else if (preference.AsSpan(i).StartsWith(preferenceHeaderName, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     internal static string GetRequestPreferHeader(IHeaderDictionary headers)
