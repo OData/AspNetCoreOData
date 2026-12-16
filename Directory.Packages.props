@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <ODataLibPackageVersion>7.21.6</ODataLibPackageVersion>
+    <ODataLibPackageVersion>7.23.0</ODataLibPackageVersion>
     <ODataLibPackageDependency>[$(ODataLibPackageVersion), 8.0.0)</ODataLibPackageDependency>
     <ODataModelBuilderPackageVersion>1.0.9</ODataModelBuilderPackageVersion>
     <ODataModelBuilderPackageDependency>[$(ODataModelBuilderPackageVersion), 2.0.0)</ODataModelBuilderPackageDependency>
