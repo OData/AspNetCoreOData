@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.AspNetCore.OData.Tests.Commons;
 using Microsoft.AspNetCore.OData.Tests.Extensions;
 using Microsoft.AspNetCore.OData.Tests.Query.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OData;
 using Microsoft.OData.UriParser;
 using Moq;
@@ -531,6 +532,61 @@ public class ODataQueryValidatorTest
         Assert.Equal(3, errors.Count());
         Assert.Equal(originalError.Message, errors.First());
         Assert.Contains("Top", errors.ElementAt(1));
+    }
+
+    [Fact]
+    public void TryValidate_MergesSearchCountAndSkipTokenErrors_InOrder()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$search=term&$count=true&$skiptoken=Id-1", setupAction: null);
+        var settings = new ODataValidationSettings();
+        var searchValidator = new Mock<ISearchQueryValidator>(MockBehavior.Strict);
+        var countValidator = new Mock<ICountQueryValidator>(MockBehavior.Strict);
+        var skipTokenValidator = new Mock<ISkipTokenQueryValidator>(MockBehavior.Strict);
+        request.ODataFeature().Services = new MockServiceProvider(services => services.AddSingleton(searchValidator.Object).AddSingleton(skipTokenValidator.Object));
+        var options = new ODataQueryOptions(_context, request);
+        searchValidator.Setup(value => value.Validate(options.Search, settings)).Throws(new ODataException("search failure"));
+        countValidator.Setup(value => value.Validate(options.Count, settings)).Throws(new InvalidOperationException("count failure"));
+        skipTokenValidator.Setup(value => value.Validate(options.SkipToken, settings)).Throws(new ODataException("skip-token failure"));
+        options.Count.Validator = countValidator.Object;
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(new[] { "search failure", "count failure", "skip-token failure" }, errors);
+        searchValidator.Verify(value => value.Validate(options.Search, settings), Times.Once());
+        countValidator.Verify(value => value.Validate(options.Count, settings), Times.Once());
+        skipTokenValidator.Verify(value => value.Validate(options.SkipToken, settings), Times.Once());
+        searchValidator.VerifyNoOtherCalls();
+        countValidator.VerifyNoOtherCalls();
+        skipTokenValidator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("$select=%20&$expand=Contacts")]
+    [InlineData("$expand=%20&$select=Name")]
+    public void TryValidate_RejectsWhitespaceProjection_WithoutInvokingItsValidator(string query)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var validator = new Mock<ISelectExpandQueryValidator>(MockBehavior.Strict);
+        options.SelectExpand.Validator = validator.Object;
+
+        Assert.False(_validator.TryValidate(options, new ODataValidationSettings(), out IEnumerable<string> errors));
+        Assert.Contains("cannot be empty or whitespace", Assert.Single(errors));
+        validator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void TryValidate_PreservesApplyParsing_WhenItsValidatorIsDisabled()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$apply=filter(Name eq)&$top=2", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        options.Apply.Validator = null;
+        var settings = new ODataValidationSettings { MaxTop = 1 };
+        ODataException expected = Assert.Throws<ODataException>(() => _validator.Validate(options, settings));
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(2, errors.Count());
+        Assert.Equal(expected.Message, errors.First());
+        Assert.Contains("Top", errors.Last());
     }
 
     [Fact]

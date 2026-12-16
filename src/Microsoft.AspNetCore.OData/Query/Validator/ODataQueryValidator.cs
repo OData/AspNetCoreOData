@@ -164,194 +164,108 @@ public class ODataQueryValidator : IODataQueryValidator
         }
 
         List<string> errors = null;
-        try
+        if (options.Compute != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Compute, validationSettings.AllowedQueryOptions, ref errors) && !options.Compute.TryValidate(validationSettings, out IEnumerable<string> computeErrors))
         {
-            if (options.Compute != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Compute, validationSettings.AllowedQueryOptions);
-                options.Compute.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(computeErrors);
         }
 
-        try
+        if (options.Apply != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Apply, validationSettings.AllowedQueryOptions, ref errors))
         {
-            if (options.Apply != null)
+            try
             {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Apply, validationSettings.AllowedQueryOptions);
-                if (options.Apply.ApplyClause != null)
+                // Parse the shared clause even when the option's validator is disabled.
+                if (options.Apply.ApplyClause != null && !options.Apply.TryValidate(validationSettings, out IEnumerable<string> applyErrors))
                 {
-                    options.Apply.Validate(validationSettings);
+                    (errors ??= new List<string>()).AddRange(applyErrors);
                 }
             }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
-        }
-
-        try
-        {
-            if (options.Skip != null)
+            catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
             {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Skip, validationSettings.AllowedQueryOptions);
-                options.Skip.Validate(validationSettings);
+                (errors ??= new List<string>()).Add(exception.Message);
             }
         }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
+
+        if (options.Skip != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Skip, validationSettings.AllowedQueryOptions, ref errors) && !options.Skip.TryValidate(validationSettings, out IEnumerable<string> skipErrors))
         {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(skipErrors);
         }
 
-        try
+        if (options.Top != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Top, validationSettings.AllowedQueryOptions, ref errors) && !options.Top.TryValidate(validationSettings, out IEnumerable<string> topErrors))
         {
-            if (options.Top != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Top, validationSettings.AllowedQueryOptions);
-                options.Top.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(topErrors);
         }
 
-        try
+        if (options.OrderBy != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.OrderBy, validationSettings.AllowedQueryOptions, ref errors) && !options.OrderBy.TryValidate(validationSettings, out IEnumerable<string> orderByErrors))
         {
-            if (options.OrderBy != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.OrderBy, validationSettings.AllowedQueryOptions);
-                options.OrderBy.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(orderByErrors);
         }
 
-        try
+        if (options.Filter != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Filter, validationSettings.AllowedQueryOptions, ref errors) && !options.Filter.TryValidate(validationSettings, out IEnumerable<string> filterErrors))
         {
-            if (options.Filter != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Filter, validationSettings.AllowedQueryOptions);
-                options.Filter.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(filterErrors);
         }
 
-        try
+        if (options.Search != null && TryValidateQueryOptionAllowed(AllowedQueryOptions.Search, validationSettings.AllowedQueryOptions, ref errors) && !options.Search.TryValidate(validationSettings, out IEnumerable<string> searchErrors))
         {
-            if (options.Search != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Search, validationSettings.AllowedQueryOptions);
-                options.Search.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(searchErrors);
         }
 
-        try
+        if ((options.Count != null || options.Request.IsCountRequest()) && TryValidateQueryOptionAllowed(AllowedQueryOptions.Count, validationSettings.AllowedQueryOptions, ref errors) && options.Count != null && !options.Count.TryValidate(validationSettings, out IEnumerable<string> countErrors))
         {
-            if (options.Count != null || options.Request.IsCountRequest())
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Count, validationSettings.AllowedQueryOptions);
-                options.Count?.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(countErrors);
         }
 
-        try
+        if ((options.SkipToken != null || options.RawValues.SkipToken != null) && TryValidateQueryOptionAllowed(AllowedQueryOptions.SkipToken, validationSettings.AllowedQueryOptions, ref errors) && options.SkipToken != null && !options.SkipToken.TryValidate(validationSettings, out IEnumerable<string> skipTokenErrors))
         {
-            if (options.SkipToken != null || options.RawValues.SkipToken != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.SkipToken, validationSettings.AllowedQueryOptions);
-                options.SkipToken?.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            (errors ??= new List<string>()).AddRange(skipTokenErrors);
         }
 
-        bool validateSelectExpand = true;
-        try
+        bool validateExpand = TryValidateSelectExpandQueryOption(options.RawValues.Expand, AllowedQueryOptions.Expand, validationSettings.AllowedQueryOptions, ref errors);
+        bool validateSelect = TryValidateSelectExpandQueryOption(options.RawValues.Select, AllowedQueryOptions.Select, validationSettings.AllowedQueryOptions, ref errors);
+        if (validateSelect && validateExpand && options.SelectExpand != null && !options.SelectExpand.TryValidate(validationSettings, out IEnumerable<string> selectExpandErrors))
         {
-            if (options.RawValues.Expand != null)
-            {
-                ValidateNotEmptyOrWhitespace(options.RawValues.Expand);
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Expand, validationSettings.AllowedQueryOptions);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
-            validateSelectExpand = false;
+            (errors ??= new List<string>()).AddRange(selectExpandErrors);
         }
 
-        try
+        if (options.RawValues.Format != null)
         {
-            if (options.RawValues.Select != null)
-            {
-                ValidateNotEmptyOrWhitespace(options.RawValues.Select);
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Select, validationSettings.AllowedQueryOptions);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
-            validateSelectExpand = false;
+            TryValidateQueryOptionAllowed(AllowedQueryOptions.Format, validationSettings.AllowedQueryOptions, ref errors);
         }
 
-        try
+        if (options.RawValues.DeltaToken != null)
         {
-            // The combined clause cannot be validated after either prerequisite is rejected.
-            if (validateSelectExpand && options.SelectExpand != null)
-            {
-                options.SelectExpand.Validate(validationSettings);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
-        }
-
-        try
-        {
-            if (options.RawValues.Format != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.Format, validationSettings.AllowedQueryOptions);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
-        }
-
-        try
-        {
-            if (options.RawValues.DeltaToken != null)
-            {
-                ValidateQueryOptionAllowed(AllowedQueryOptions.DeltaToken, validationSettings.AllowedQueryOptions);
-            }
-        }
-        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
-        {
-            (errors ??= new List<string>()).Add(exception.Message);
+            TryValidateQueryOptionAllowed(AllowedQueryOptions.DeltaToken, validationSettings.AllowedQueryOptions, ref errors);
         }
 
         validationErrors = errors is null ? Array.Empty<string>() : errors;
         return errors is null;
+    }
+
+    private static bool TryValidateQueryOptionAllowed(AllowedQueryOptions queryOption, AllowedQueryOptions allowed, ref List<string> errors)
+    {
+        if ((queryOption & allowed) != AllowedQueryOptions.None)
+        {
+            return true;
+        }
+
+        (errors ??= new List<string>()).Add(Error.Format(SRResources.NotAllowedQueryOption, queryOption, "AllowedQueryOptions"));
+        return false;
+    }
+
+    private static bool TryValidateSelectExpandQueryOption(string rawValue, AllowedQueryOptions queryOption, AllowedQueryOptions allowed, ref List<string> errors)
+    {
+        if (rawValue == null)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            (errors ??= new List<string>()).Add(SRResources.SelectExpandEmptyOrWhitespace);
+            return false;
+        }
+
+        return TryValidateQueryOptionAllowed(queryOption, allowed, ref errors);
     }
 
     private static void ValidateQueryOptionAllowed(AllowedQueryOptions queryOption, AllowedQueryOptions allowed)
