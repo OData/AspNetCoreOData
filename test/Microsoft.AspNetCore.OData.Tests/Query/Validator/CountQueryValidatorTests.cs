@@ -130,6 +130,21 @@ public class CountQueryValidatorTests
         Assert.Equal(message, validationErrors.First());
     }
 
+    [Fact]
+    public void TryValidate_ReturnsTrueForCountableEntitySet()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<LimitedEntity>("LimitedEntities");
+        IEdmModel model = builder.GetEdmModel();
+        var path = new ODataPath(new EntitySetSegment(model.EntityContainer.FindEntitySet("LimitedEntities")));
+        var context = new ODataQueryContext(model, typeof(LimitedEntity), path);
+        context.DefaultQueryConfigurations.EnableCount = true;
+        var option = new CountQueryOption("true", context);
+
+        Assert.True(_validator.TryValidate(option, new ODataValidationSettings(), out IEnumerable<string> errors));
+        Assert.Empty(errors);
+    }
+
     private static IEdmModel GetEdmModel()
     {
         ODataModelBuilder builder = new ODataModelBuilder();

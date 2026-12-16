@@ -731,7 +731,7 @@ public class ODataQueryValidatorTest
     }
 
     [Theory]
-    [MemberData(nameof(QueryValidatorHelpersTests.HandledValidationExceptions), MemberType = typeof(QueryValidatorHelpersTests))]
+    [MemberData(nameof(FilterQueryValidatorTests.HandledValidationExceptions), MemberType = typeof(FilterQueryValidatorTests))]
     public void TryValidate_CollectsDownstreamValidationFailures_WithoutRevalidatingOnEnumeration(Exception exception)
     {
         var request = RequestFactory.Create("Get", "http://localhost/?$skip=1&$top=1", setupAction: null);

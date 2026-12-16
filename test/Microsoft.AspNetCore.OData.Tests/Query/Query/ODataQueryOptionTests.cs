@@ -882,6 +882,22 @@ public class ODataQueryOptionTests
     }
 
     [Fact]
+    public void TryValidate_HonorsSuccessfulCustomOptionsValidateOverride()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var request = RequestFactory.Create(HttpMethods.Get, "http://localhost/?$top=1", setupAction: null);
+        var options = new Mock<ODataQueryOptions>(context, request) { CallBase = true };
+        var settings = new ODataValidationSettings { MaxTop = 0 };
+        options.Setup(value => value.Validate(settings));
+
+        Assert.True(options.Object.TryValidate(settings, out IEnumerable<string> errors));
+        Assert.Empty(errors);
+        options.Verify(value => value.Validate(settings), Times.Once());
+    }
+
+    [Fact]
     public void TryValidate_AcceptsMissingValidator()
     {
         var builder = new ODataConventionModelBuilder();

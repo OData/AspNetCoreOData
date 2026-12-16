@@ -686,26 +686,30 @@ public class ODataQueryOptions
     /// <remarks>An override of <see cref="Validate"/> is invoked instead of the configured validator's error aggregation.</remarks>
     public virtual bool TryValidate(ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
     {
-        if (_validateIsOverridden || validationSettings == null)
-        {
-            return TryValidateUsingValidate(validationSettings, out validationErrors);
-        }
-
-        Context.ValidationSettings = validationSettings;
-        validationErrors = Array.Empty<string>();
         try
         {
-            return Validator == null || Validator.TryValidate(this, validationSettings, out validationErrors);
+            if (_validateIsOverridden || validationSettings == null)
+            {
+                Validate(validationSettings);
+            }
+            else
+            {
+                Context.ValidationSettings = validationSettings;
+                if (Validator != null)
+                {
+                    return Validator.TryValidate(this, validationSettings, out validationErrors);
+                }
+            }
         }
         catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
         {
             validationErrors = new[] { exception.Message };
             return false;
         }
-    }
 
-    private bool TryValidateUsingValidate(ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(validationSettings), out validationErrors);
+        validationErrors = Array.Empty<string>();
+        return true;
+    }
 
     private static void ThrowIfEmpty(string queryValue, string queryName)
     {

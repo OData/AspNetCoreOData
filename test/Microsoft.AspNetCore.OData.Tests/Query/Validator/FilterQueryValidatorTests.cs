@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.OData.Query;
 using Microsoft.AspNetCore.OData.Query.Validator;
 using Microsoft.AspNetCore.OData.TestCommon;
@@ -17,6 +18,7 @@ using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
 using Microsoft.OData.UriParser;
+using Moq;
 using Xunit;
 
 namespace Microsoft.AspNetCore.OData.Tests.Query.Validator;
@@ -72,6 +74,90 @@ public class FilterQueryValidatorTests
         Assert.False(result);
         Assert.Single(validationErrors);
         Assert.Equal("Value cannot be null. (Parameter 'settings')", validationErrors.First());
+    }
+
+    public static TheoryDataSet<Exception> HandledValidationExceptions => new TheoryDataSet<Exception>
+    {
+        new ODataException("odata failure"),
+        new InvalidOperationException("invalid operation failure"),
+        new NotSupportedException("not supported failure"),
+        new NotImplementedException("not implemented failure"),
+        new ArgumentException("argument failure"),
+        new ArgumentNullException("someParam")
+    };
+
+    [Theory]
+    [MemberData(nameof(HandledValidationExceptions))]
+    public void TryValidate_ValidatorAndOption_ReturnErrorsFromCustomValidate(Exception thrown)
+    {
+        var option = new FilterQueryOption("Name eq 'abc'", _context);
+        var validator = new Mock<FilterQueryValidator> { CallBase = true };
+        validator.Setup(value => value.Validate(option, _settings)).Throws(thrown);
+        option.Validator = validator.Object;
+
+        Assert.False(validator.Object.TryValidate(option, _settings, out IEnumerable<string> validatorErrors));
+        Assert.Equal(thrown.Message, Assert.Single(validatorErrors));
+        validator.Verify(value => value.Validate(option, _settings), Times.Once());
+
+        Assert.False(option.TryValidate(_settings, out IEnumerable<string> optionErrors));
+        Assert.Equal(thrown.Message, Assert.Single(optionErrors));
+        validator.Verify(value => value.Validate(option, _settings), Times.Exactly(2));
+    }
+
+    public static TheoryDataSet<Exception> UnhandledValidationExceptions => new TheoryDataSet<Exception>
+    {
+        new FormatException("unexpected failure"),
+        new OperationCanceledException("canceled validation"),
+        new TaskCanceledException("canceled task")
+    };
+
+    [Theory]
+    [MemberData(nameof(UnhandledValidationExceptions))]
+    public void TryValidate_ValidatorAndOption_PropagateUnexpectedErrorsAndCancellation(Exception thrown)
+    {
+        var option = new FilterQueryOption("Name eq 'abc'", _context);
+        var validator = new Mock<FilterQueryValidator> { CallBase = true };
+        validator.Setup(value => value.Validate(option, _settings)).Throws(thrown);
+        option.Validator = validator.Object;
+
+        Assert.Same(thrown, Record.Exception(() => validator.Object.TryValidate(option, _settings, out _)));
+        validator.Verify(value => value.Validate(option, _settings), Times.Once());
+
+        Assert.Same(thrown, Record.Exception(() => option.TryValidate(_settings, out _)));
+        validator.Verify(value => value.Validate(option, _settings), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_ValidatorAndOption_DoNotAllocateDelegates(bool validateOption)
+    {
+        var option = new FilterQueryOption("Name eq 'abc'", _context);
+        var validator = new FilterQueryValidator();
+        option.Validator = validator;
+        option.Validate(_settings);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int index = 0; index < 100; index++)
+        {
+            option.Validate(_settings);
+        }
+
+        long baseline = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int index = 0; index < 100; index++)
+        {
+            if (validateOption)
+            {
+                option.TryValidate(_settings, out _);
+            }
+            else
+            {
+                validator.TryValidate(option, _settings, out _);
+            }
+        }
+
+        Assert.Equal(baseline, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
     // want to test if all the virtual methods are being invoked correctly

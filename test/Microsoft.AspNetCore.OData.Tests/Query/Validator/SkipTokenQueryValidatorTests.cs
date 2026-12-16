@@ -21,6 +21,18 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator;
 public class SkipTokenQueryValidatorTests
 {
     [Fact]
+    public void TryValidate_ReturnsTrueWhenSkipTokenIsEnabled()
+    {
+        var context = new ODataQueryContext(EdmCoreModel.Instance, typeof(int), null);
+        context.DefaultQueryConfigurations.EnableSkipToken = true;
+        var option = new SkipTokenQueryOption("Id-1", context);
+        var validator = new SkipTokenQueryValidator();
+
+        Assert.True(validator.TryValidate(option, new ODataValidationSettings(), out IEnumerable<string> errors));
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public void ValidateSkipTokenQueryValidator_ThrowsOnNullOption()
     {
         // Arrange & Act & Assert

@@ -149,7 +149,18 @@ public class ODataQueryValidator : IODataQueryValidator
     {
         if (_validateIsOverridden || options == null || validationSettings == null)
         {
-            return TryValidateUsingValidate(options, validationSettings, out validationErrors);
+            try
+            {
+                Validate(options, validationSettings);
+            }
+            catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
+            {
+                validationErrors = new[] { exception.Message };
+                return false;
+            }
+
+            validationErrors = Array.Empty<string>();
+            return true;
         }
 
         List<string> errors = null;
@@ -342,9 +353,6 @@ public class ODataQueryValidator : IODataQueryValidator
         validationErrors = errors is null ? Array.Empty<string>() : errors;
         return errors is null;
     }
-
-    private bool TryValidateUsingValidate(ODataQueryOptions options, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(options, validationSettings), out validationErrors);
 
     private static void ValidateQueryOptionAllowed(AllowedQueryOptions queryOption, AllowedQueryOptions allowed)
     {

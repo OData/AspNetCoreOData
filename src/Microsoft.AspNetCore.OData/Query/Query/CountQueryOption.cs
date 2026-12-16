@@ -139,7 +139,20 @@ public class CountQueryOption
     /// <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
     /// <returns><see langword="true"/> if the validation succeeded; otherwise, <see langword="false"/>.</returns>
     public bool TryValidate(ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(validationSettings), out validationErrors);
+    {
+        try
+        {
+            Validate(validationSettings);
+        }
+        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
+        {
+            validationErrors = new[] { exception.Message };
+            return false;
+        }
+
+        validationErrors = Array.Empty<string>();
+        return true;
+    }
 
     /// <summary>
     /// Gets the number of entities that satisfy the given query if the response should include a count query option, or <c>null</c> otherwise.

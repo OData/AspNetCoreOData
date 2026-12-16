@@ -5,6 +5,7 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using Microsoft.OData.UriParser;
 using Microsoft.OData.UriParser.Aggregation;
@@ -59,7 +60,20 @@ public class ApplyQueryValidator : IApplyQueryValidator
     /// <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
     /// <returns><see langword="true"/> if the validation succeeded; otherwise, <see langword="false"/>.</returns>
     public virtual bool TryValidate(ApplyQueryOption applyQueryOption, ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
-        => QueryValidatorHelpers.TryValidate(() => Validate(applyQueryOption, validationSettings), out validationErrors);
+    {
+        try
+        {
+            Validate(applyQueryOption, validationSettings);
+        }
+        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
+        {
+            validationErrors = new[] { exception.Message };
+            return false;
+        }
+
+        validationErrors = Array.Empty<string>();
+        return true;
+    }
 
     private static void ValidateTransformation(TransformationNode transformation, ODataQueryContext context, ODataValidationSettings validationSettings)
     {
