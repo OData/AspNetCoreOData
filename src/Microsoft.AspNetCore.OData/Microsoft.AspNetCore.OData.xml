@@ -12134,9 +12134,10 @@
             Attempts to validate all OData queries, including $skip, $top, $orderby and $filter, based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
-            <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
+            <param name="validationErrors">Contains validation errors from independent query options, or an empty collection if validation succeeds.</param>
             <returns><see langword="true"/> if the validation was successful or no validator is configured; otherwise, <see
             langword="false"/> if validation failed.</returns>
+            <remarks>An override of <see cref="M:Microsoft.AspNetCore.OData.Query.ODataQueryOptions.Validate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings)"/> is invoked instead of the configured validator's error aggregation.</remarks>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.ODataQueryOptions.EnsureStableSortOrderBy(Microsoft.AspNetCore.OData.Query.OrderByQueryOption,Microsoft.AspNetCore.OData.Query.ODataQueryContext,System.Collections.Generic.List{System.String})">
             <summary>
@@ -12842,7 +12843,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.ComputeQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the $compute query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the $compute query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -12892,7 +12893,6 @@
         <member name="M:Microsoft.AspNetCore.OData.Query.CountQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
             Attempts to validate the count query based on the given <paramref name="validationSettings"/>.
-            It throws an ODataException if validation failed.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13071,7 +13071,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.FilterQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the filter query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the filter query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13229,7 +13229,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.OrderByQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the orderby query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the orderby query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13290,7 +13290,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.SearchQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the $search query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the $search query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13381,7 +13381,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.SelectExpandQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the $select and $expand query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the $select and $expand query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13445,7 +13445,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.SkipQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate validate the skip query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the skip query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13545,7 +13545,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.SkipTokenQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the skiptoken query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the skiptoken query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -13609,7 +13609,7 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.TopQueryOption.TryValidate(Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Attempts to validate the top query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+            Attempts to validate the top query based on the given <paramref name="validationSettings"/>.
             </summary>
             <param name="validationSettings">The <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/> instance which contains all the validation settings.</param>
             <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
@@ -14365,6 +14365,11 @@
             Represents a validator used to validate OData queries based on the <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/>.
             </summary>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.ODataQueryValidator.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataQueryValidator"/> class.
+            </summary>
+        </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.Validator.ODataQueryValidator.Validate(Microsoft.AspNetCore.OData.Query.ODataQueryOptions,Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings)">
             <summary>
             Validates the OData query.
@@ -14374,12 +14379,13 @@
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.Validator.ODataQueryValidator.TryValidate(Microsoft.AspNetCore.OData.Query.ODataQueryOptions,Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings,System.Collections.Generic.IEnumerable{System.String}@)">
             <summary>
-            Try validates the OData query.
+            Attempts to validate independent query options and collects their validation errors.
             </summary>
             <param name="options">The OData query to validate.</param>
             <param name="validationSettings">The settings used for validation.</param>
-            <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>
+            <param name="validationErrors">Contains the first error from each invalid independent query option, or an empty collection if validation succeeds.</param>
             <returns>True if validation is successful; otherwise, false.</returns>
+            <remarks>An override of <see cref="M:Microsoft.AspNetCore.OData.Query.Validator.ODataQueryValidator.Validate(Microsoft.AspNetCore.OData.Query.ODataQueryOptions,Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings)"/> is invoked instead of the default error aggregation.</remarks>
         </member>
         <member name="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings">
             <summary>

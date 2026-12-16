@@ -104,7 +104,7 @@ public class SkipTokenQueryOption
     }
 
     /// <summary>
-    /// Attempts to validate the skiptoken query based on the given <paramref name="validationSettings"/>. It throws an ODataException if validation failed.
+    /// Attempts to validate the skiptoken query based on the given <paramref name="validationSettings"/>.
     /// </summary>
     /// <param name="validationSettings">The <see cref="ODataValidationSettings"/> instance which contains all the validation settings.</param>
     /// <param name="validationErrors">When this method returns, contains a collection of validation errors encountered, or an empty collection if validation succeeds.</param>

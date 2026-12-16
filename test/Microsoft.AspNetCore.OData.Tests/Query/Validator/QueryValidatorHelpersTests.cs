@@ -369,4 +369,56 @@ public class QueryValidatorHelpersTests
             () => { QueryValidatorHelpers.TryValidate(validate, out _); });
         Assert.Equal("unexpected failure", exception.Message);
     }
+
+    [Theory]
+    [InlineData(AllowedQueryOptions.None)]
+    [InlineData(AllowedQueryOptions.Apply)]
+    [InlineData(AllowedQueryOptions.Compute)]
+    [InlineData(AllowedQueryOptions.Count)]
+    [InlineData(AllowedQueryOptions.Filter)]
+    [InlineData(AllowedQueryOptions.OrderBy)]
+    [InlineData(AllowedQueryOptions.Search)]
+    [InlineData(AllowedQueryOptions.Select | AllowedQueryOptions.Expand)]
+    [InlineData(AllowedQueryOptions.Skip)]
+    [InlineData(AllowedQueryOptions.SkipToken)]
+    [InlineData(AllowedQueryOptions.Top)]
+    public void TryValidate_DefaultInterfaceImplementation_SupportsValidateOnlyImplementations(AllowedQueryOptions queryOption)
+    {
+        var validator = new LegacyQueryValidator();
+        IEnumerable<string> errors;
+
+        bool result = queryOption switch
+        {
+            AllowedQueryOptions.None => ((IODataQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Apply => ((IApplyQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Compute => ((IComputeQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Count => ((ICountQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Filter => ((IFilterQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.OrderBy => ((IOrderByQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Search => ((ISearchQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Select | AllowedQueryOptions.Expand => ((ISelectExpandQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Skip => ((ISkipQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.SkipToken => ((ISkipTokenQueryValidator)validator).TryValidate(null, null, out errors),
+            AllowedQueryOptions.Top => ((ITopQueryValidator)validator).TryValidate(null, null, out errors),
+            _ => throw new ArgumentOutOfRangeException(nameof(queryOption))
+        };
+
+        Assert.False(result);
+        Assert.Equal("legacy validation", Assert.Single(errors));
+    }
+
+    private sealed class LegacyQueryValidator : IODataQueryValidator, IApplyQueryValidator, IComputeQueryValidator, ICountQueryValidator, IFilterQueryValidator, IOrderByQueryValidator, ISearchQueryValidator, ISelectExpandQueryValidator, ISkipQueryValidator, ISkipTokenQueryValidator, ITopQueryValidator
+    {
+        public void Validate(ODataQueryOptions options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(ApplyQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(ComputeQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(CountQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(FilterQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(OrderByQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(SearchQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(SelectExpandQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(SkipQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(SkipTokenQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+        public void Validate(TopQueryOption options, ODataValidationSettings validationSettings) => throw new ODataException("legacy validation");
+    }
 }

@@ -186,12 +186,7 @@ internal class QueryValidatorHelpers
         {
             validate();
         }
-        catch (Exception ex) when (
-            ex is ODataException ||
-            ex is InvalidOperationException ||
-            ex is NotSupportedException ||
-            ex is NotImplementedException ||
-            ex is ArgumentException)
+        catch (Exception ex) when (IsValidationException(ex))
         {
             validationErrors = new[] { ex.Message };
             return false;
@@ -200,6 +195,9 @@ internal class QueryValidatorHelpers
         validationErrors = Array.Empty<string>();
         return true;
     }
+
+    internal static bool IsValidationException(Exception exception)
+        => exception is ODataException || exception is InvalidOperationException || exception is NotSupportedException || exception is NotImplementedException || exception is ArgumentException;
 
     /// <summary>
     /// Validates a single value function call.

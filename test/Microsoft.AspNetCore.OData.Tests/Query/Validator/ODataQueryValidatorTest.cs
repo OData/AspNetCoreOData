@@ -8,12 +8,17 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.AspNetCore.OData.Query;
 using Microsoft.AspNetCore.OData.Query.Validator;
 using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.AspNetCore.OData.Tests.Commons;
 using Microsoft.AspNetCore.OData.Tests.Extensions;
+using Microsoft.AspNetCore.OData.Tests.Query.Models;
 using Microsoft.OData;
+using Microsoft.OData.UriParser;
 using Moq;
 using Xunit;
 
@@ -28,6 +33,11 @@ public class ODataQueryValidatorTest
     {
         _validator = new ODataQueryValidator();
         _context = ValidationTestHelper.CreateCustomerContext(false);
+        _context.DefaultQueryConfigurations.EnableFilter = true;
+        _context.DefaultQueryConfigurations.EnableSelect = true;
+        _context.DefaultQueryConfigurations.EnableExpand = true;
+        _context.DefaultQueryConfigurations.EnableCount = true;
+        _context.DefaultQueryConfigurations.EnableSkipToken = true;
     }
 
     public static TheoryDataSet<AllowedQueryOptions, string, string> SupportedQueryOptions
@@ -146,7 +156,7 @@ public class ODataQueryValidatorTest
     public void AllowedQueryOptions_SucceedIfAllowed(AllowedQueryOptions allow, string query, string unused)
     {
         // Arrange
-        var message = RequestFactory.Create("Get", "http://localhost/?$" + query, setupAction: null);
+        var message = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
         ODataQueryOptions option = new ODataQueryOptions(_context, message);
         ODataValidationSettings settings = new ODataValidationSettings()
         {
@@ -249,8 +259,7 @@ public class ODataQueryValidatorTest
         // Assert
         Assert.NotEqual(unused, settings.AllowedQueryOptions);
 
-        // Validate() fails fast on the first disallowed option, so only the "not allowed" error surfaces;
-        // the property-restriction error for the same clause is intentionally not reached.
+        // A disallowed option must not reach its property validator.
         Assert.False(result);
         Assert.Single(errors);
         Assert.Equal($"Query option '{optionName}' is not allowed. To allow it, set the 'AllowedQueryOptions' property on EnableQueryAttribute or QueryValidationSettings.", errors.First());
@@ -262,7 +271,7 @@ public class ODataQueryValidatorTest
     public void SupportedQueryOptions_SucceedIfGroupAllowed(AllowedQueryOptions unused, string query, string unusedName)
     {
         // Arrange
-        var message = RequestFactory.Create("Get", "http://localhost/?$" + query, setupAction: null);
+        var message = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
         ODataQueryOptions option = new ODataQueryOptions(_context, message);
         ODataValidationSettings settings = new ODataValidationSettings()
         {
@@ -280,7 +289,7 @@ public class ODataQueryValidatorTest
     public void TryValidate_ReturnsTrue_WhenQueryOptionIsAllowed(AllowedQueryOptions unused, string query, string unusedName)
     {
         // Arrange
-        var message = RequestFactory.Create("Get", "http://localhost/?$" + query, setupAction: null);
+        var message = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
         var option = new ODataQueryOptions(_context, message);
         var settings = new ODataValidationSettings()
         {
@@ -373,7 +382,7 @@ public class ODataQueryValidatorTest
     public void UnsupportedQueryOptions_SucceedIfGroupAllowed(AllowedQueryOptions unused, string query, string unusedName)
     {
         // Arrange
-        var message = RequestFactory.Create("Get", "http://localhost/?$" + query, setupAction: null);
+        var message = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
         ODataQueryOptions option = new ODataQueryOptions(_context, message);
         ODataValidationSettings settings = new ODataValidationSettings()
         {
@@ -471,6 +480,323 @@ public class ODataQueryValidatorTest
     }
 
     [Fact]
+    public void TryValidate_CollectsIndependentErrors_WithoutChangingValidate()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=3&$top=4&$filter=Name eq", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxSkip = 1, MaxTop = 2 };
+
+        var originalError = Assert.Throws<ODataException>(() => _validator.Validate(options, settings));
+        var result = _validator.TryValidate(options, settings, out IEnumerable<string> errors);
+
+        Assert.False(result);
+        Assert.Equal(3, errors.Count());
+        Assert.Equal(originalError.Message, errors.First());
+        Assert.Contains("Top", errors.ElementAt(1));
+    }
+
+    [Fact]
+    public void TryValidate_ReportsEveryDisallowedOptionOnce_WithoutParsingOrCallingValidators()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$compute=invalid&$apply=invalid&$skip=invalid&$top=invalid&$orderby=invalid&$filter=invalid&$search=invalid&$count=invalid&$skiptoken=invalid&$expand=invalid&$select=invalid&$format=invalid&$deltatoken=invalid", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var selectExpandValidator = new Mock<ISelectExpandQueryValidator>(MockBehavior.Strict);
+        options.SelectExpand.Validator = selectExpandValidator.Object;
+        var settings = new ODataValidationSettings { AllowedQueryOptions = AllowedQueryOptions.None };
+
+        var result = _validator.TryValidate(options, settings, out IEnumerable<string> errors);
+
+        Assert.False(result);
+        Assert.Equal(new[] { "Compute", "Apply", "Skip", "Top", "OrderBy", "Filter", "Search", "Count", "SkipToken", "Expand", "Select", "Format", "DeltaToken" }, errors.Select(error => error.Split('\'')[1]));
+        selectExpandValidator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("$filter=Name eq 'x'&$orderby=Id&$skip=0&$top=1&$count=true")]
+    [InlineData("$filter=Contacts/any(c:c/Name eq 'x')&$orderby=Id")]
+    [InlineData("$filter=Name eq 'x'&$select=Name,Name")]
+    [InlineData("$compute=AmountSpent mul 2 as DoubleAmount&$filter=DoubleAmount gt 5&$orderby=DoubleAmount&$select=Name,DoubleAmount")]
+    [InlineData("$apply=groupby((Name),aggregate(AmountSpent with sum as Total))&$orderby=Name")]
+    [InlineData("$filter=Contacts/any(c:c/Name eq 'x')&$expand=Contacts&$select=Name")]
+    [InlineData("$skiptoken=Id-1&$count=true&$skip=1&$top=1&$format=json")]
+    public void TryValidate_AcceptsEmptyValidAndDuplicateProjectionInput(string query)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+
+        bool result = _validator.TryValidate(options, new ODataValidationSettings(), out IEnumerable<string> errors);
+
+        Assert.True(result, string.Join(Environment.NewLine, errors));
+        Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData("$filter=Name eq")]
+    [InlineData("$filter=MissingProperty eq 1")]
+    [InlineData("$filter=Name eq 'x'&$filter=Name eq 'y'")]
+    [InlineData("$skip=1&$skip=2")]
+    [InlineData("$filter=Contacts/any(c:c/Contacts/any(d:d/Name ne null))")]
+    [InlineData("$expand=Contacts($expand=Contacts($expand=Contacts))")]
+    [InlineData("$expand=Contacts($filter=NotFilterableProperty eq 'x')")]
+    [InlineData("$compute=NotFilterableProperty as Value")]
+    [InlineData("$compute=AmountSpent mul as DoubleAmount&$filter=Name eq 'x'")]
+    [InlineData("$apply=filter(Name eq)&$orderby=Name")]
+    [InlineData("$apply=filter(NotFilterableProperty eq 'x')")]
+    [InlineData("$select=  ")]
+    [InlineData("$expand=")]
+    public void TryValidate_CollectsNestedMalformedAndRestrictedErrors_WithIndependentFailures(string query)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$top=3&" + query, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxTop = 1 };
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(2, errors.Count());
+        Assert.All(errors, error => Assert.False(string.IsNullOrEmpty(error)));
+    }
+
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("1", true)]
+    [InlineData("2147483647", true)]
+    [InlineData("2147483648", false)]
+    [InlineData("-1", false)]
+    [InlineData("invalid", false)]
+    public void TryValidate_RespectsNumericBoundaries(string top, bool expected)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$top=" + top, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxTop = int.MaxValue };
+
+        Assert.Equal(expected, _validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(expected ? 0 : 1, errors.Count());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_BoundsLargeAndDeepInputFailures(bool deep)
+    {
+        _context.DefaultQueryConfigurations.EnableFilter = true;
+        string filter = deep ? new string('(', 200) + "true" + new string(')', 200) : string.Join(" or ", Enumerable.Repeat("Name eq 'x'", 2000));
+        var request = RequestFactory.Create("Get", "http://localhost/?$top=2&$filter=" + Uri.EscapeDataString(filter), setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxTop = 1, MaxNodeCount = 10 };
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(2, errors.Count());
+    }
+
+    [Fact]
+    public void TryValidate_RetriesOncePerOption_WithoutRetainingEarlierErrors()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=2&$top=2", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var skipValidator = new Mock<ISkipQueryValidator>(MockBehavior.Strict);
+        var topValidator = new Mock<ITopQueryValidator>(MockBehavior.Strict);
+        var settings = new ODataValidationSettings();
+        skipValidator.SetupSequence(validator => validator.Validate(options.Skip, settings)).Throws(new ODataException("skip failure")).Pass();
+        topValidator.SetupSequence(validator => validator.Validate(options.Top, settings)).Throws(new ODataException("top failure")).Pass();
+        options.Skip.Validator = skipValidator.Object;
+        options.Top.Validator = topValidator.Object;
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> firstErrors));
+        Assert.True(_validator.TryValidate(options, settings, out IEnumerable<string> secondErrors));
+
+        Assert.Equal(new[] { "skip failure", "top failure" }, firstErrors);
+        Assert.Empty(secondErrors);
+        skipValidator.Verify(validator => validator.Validate(options.Skip, settings), Times.Exactly(2));
+        topValidator.Verify(validator => validator.Validate(options.Top, settings), Times.Exactly(2));
+        skipValidator.VerifyNoOtherCalls();
+        topValidator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_PropagatesCancellation_WithoutCallingLaterValidators(bool taskCanceled)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=2&$top=2&$filter=Name eq 'x'", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var topValidator = new Mock<ITopQueryValidator>(MockBehavior.Strict);
+        var filterValidator = new Mock<IFilterQueryValidator>(MockBehavior.Strict);
+        var settings = new ODataValidationSettings { MaxSkip = 1 };
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        OperationCanceledException exception = taskCanceled ? new TaskCanceledException("canceled", null, cancellation.Token) : new OperationCanceledException(cancellation.Token);
+        topValidator.Setup(validator => validator.Validate(options.Top, settings)).Throws(exception);
+        options.Top.Validator = topValidator.Object;
+        options.Filter.Validator = filterValidator.Object;
+
+        Assert.Same(exception, Record.Exception(() => _validator.TryValidate(options, settings, out _)));
+        Assert.Equal(cancellation.Token, exception.CancellationToken);
+        topValidator.Verify(validator => validator.Validate(options.Top, settings), Times.Once());
+        filterValidator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void TryValidate_SharedValidator_DoesNotMixConcurrentRequests()
+    {
+        var model = _context.Model;
+
+        Parallel.For(1, 25, index =>
+        {
+            var context = new ODataQueryContext(model, typeof(QueryCompositionCustomer));
+            context.DefaultQueryConfigurations.MaxTop = null;
+            var request = RequestFactory.Create("Get", $"http://localhost/?$top={index}", setupAction: null);
+            var options = new ODataQueryOptions(context, request);
+            var settings = new ODataValidationSettings { MaxTop = index - 1 };
+            string expected = Assert.Throws<ODataException>(() => _validator.Validate(options, settings)).Message;
+
+            Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+            Assert.Equal(expected, Assert.Single(errors));
+        });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("$skip=1&$top=1")]
+    public void TryValidate_ValidWarmRequest_DoesNotAddAllocationsToValidate(string query)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings();
+        _validator.TryValidate(options, settings, out _);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int index = 0; index < 100; index++)
+        {
+            _validator.Validate(options, settings);
+        }
+
+        long baseline = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int index = 0; index < 100; index++)
+        {
+            _validator.TryValidate(options, settings, out _);
+        }
+
+        Assert.Equal(baseline, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Theory]
+    [MemberData(nameof(QueryValidatorHelpersTests.HandledValidationExceptions), MemberType = typeof(QueryValidatorHelpersTests))]
+    public void TryValidate_CollectsDownstreamValidationFailures_WithoutRevalidatingOnEnumeration(Exception exception)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=1&$top=1", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings();
+        var skipValidator = new Mock<ISkipQueryValidator>(MockBehavior.Strict);
+        var topValidator = new Mock<ITopQueryValidator>(MockBehavior.Strict);
+        skipValidator.Setup(validator => validator.Validate(options.Skip, settings)).Throws(exception);
+        topValidator.Setup(validator => validator.Validate(options.Top, settings)).Throws(new ODataException("top failure"));
+        options.Skip.Validator = skipValidator.Object;
+        options.Top.Validator = topValidator.Object;
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(new[] { exception.Message, "top failure" }, errors);
+        Assert.Equal(new[] { exception.Message, "top failure" }, errors);
+        skipValidator.Verify(validator => validator.Validate(options.Skip, settings), Times.Once());
+        topValidator.Verify(validator => validator.Validate(options.Top, settings), Times.Once());
+        skipValidator.VerifyNoOtherCalls();
+        topValidator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void TryValidate_PropagatesUnexpectedDownstreamFailure_AndAllowsRetry()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=2&$top=2", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxSkip = 1 };
+        var topValidator = new Mock<ITopQueryValidator>(MockBehavior.Strict);
+        var exception = new FormatException("downstream failure");
+        topValidator.SetupSequence(validator => validator.Validate(options.Top, settings)).Throws(exception).Pass();
+        options.Top.Validator = topValidator.Object;
+
+        Assert.Same(exception, Assert.Throws<FormatException>(() => _validator.TryValidate(options, settings, out _)));
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Single(errors);
+        topValidator.Verify(validator => validator.Validate(options.Top, settings), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void TryValidate_DoesNotBypassCustomValidateOverride()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$top=1", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings();
+        var validator = new Mock<ODataQueryValidator> { CallBase = true };
+        validator.Setup(value => value.Validate(options, settings)).Throws(new ODataException("custom policy"));
+
+        Assert.False(validator.Object.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal("custom policy", Assert.Single(errors));
+        validator.Verify(value => value.Validate(options, settings), Times.Once());
+    }
+
+    [Fact]
+    public void TryValidate_InheritedImplementation_StillCollectsIndependentErrors()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$skip=2&$top=2", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxSkip = 1, MaxTop = 1 };
+        var validator = new InheritedODataQueryValidator();
+
+        Assert.False(validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(2, errors.Count());
+    }
+
+    [Fact]
+    public void TryValidate_ValidatesCombinedProjectionOnce_AfterIndependentFailure()
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?$top=2&$select=Name&$expand=Contacts", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        var settings = new ODataValidationSettings { MaxTop = 1 };
+        var validator = new Mock<ISelectExpandQueryValidator>(MockBehavior.Strict);
+        validator.Setup(value => value.Validate(options.SelectExpand, settings)).Throws(new ODataException("projection failure"));
+        options.SelectExpand.Validator = validator.Object;
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Equal(2, errors.Count());
+        Assert.Equal("projection failure", errors.Last());
+        validator.Verify(value => value.Validate(options.SelectExpand, settings), Times.Once());
+        validator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_DoesNotBypassCountPathRestrictions_WhenPathIsAssignedAfterConstruction(bool allowCount)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/Customers/$count?$top=2", setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+        request.ODataFeature().Path = new ODataPath(CountSegment.Instance);
+        var settings = new ODataValidationSettings { AllowedQueryOptions = AllowedQueryOptions.Top | (allowCount ? AllowedQueryOptions.Count : AllowedQueryOptions.None), MaxTop = 1 };
+
+        Assert.False(_validator.TryValidate(options, settings, out IEnumerable<string> errors));
+        Assert.Null(options.Count);
+        Assert.Equal(allowCount ? 1 : 2, errors.Count());
+        if (!allowCount)
+        {
+            Assert.Contains("Query option 'Count' is not allowed.", errors.Last());
+        }
+    }
+
+    [Theory]
+    [InlineData("Id gt 0")]
+    [InlineData("cast('Microsoft.AspNetCore.OData.Tests.Query.Models.QueryCompositionCustomer')/Name eq 'x'")]
+    public void TryValidate_SupportsBasePropertiesAndDerivedTypeCasts(string filter)
+    {
+        var context = new ODataQueryContext(_context.Model, typeof(QueryCompositionCustomerBase));
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var request = RequestFactory.Create("Get", "http://localhost/?$filter=" + Uri.EscapeDataString(filter), setupAction: null);
+        var options = new ODataQueryOptions(context, request);
+
+        Assert.True(_validator.TryValidate(options, new ODataValidationSettings(), out IEnumerable<string> errors));
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public void TryValidate_DelegatesToValidate()
     {
         // Arrange
@@ -496,5 +822,9 @@ public class ODataQueryValidatorTest
             ValidateCallCount++;
             base.Validate(options, validationSettings);
         }
+    }
+
+    private class InheritedODataQueryValidator : ODataQueryValidator
+    {
     }
 }
