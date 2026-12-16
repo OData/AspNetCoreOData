@@ -479,6 +479,44 @@ public class ODataQueryValidatorTest
         ExceptionAssert.Throws<ODataException>(() => _validator.Validate(option, settings), expectedMessage);
     }
 
+    [Theory]
+    [MemberData(nameof(SupportedQueryOptions))]
+    public void TryValidate_IndividualOptions_ReturnSuccessOrNullSettingsErrors(AllowedQueryOptions queryOption, string query, string unusedName)
+    {
+        var request = RequestFactory.Create("Get", "http://localhost/?" + query, setupAction: null);
+        var options = new ODataQueryOptions(_context, request);
+
+        foreach (ODataValidationSettings settings in new[] { new ODataValidationSettings(), null })
+        {
+            IEnumerable<string> errors;
+            bool result = queryOption switch
+            {
+                AllowedQueryOptions.Apply => options.Apply.TryValidate(settings, out errors),
+                AllowedQueryOptions.Compute => options.Compute.TryValidate(settings, out errors),
+                AllowedQueryOptions.Count => options.Count.TryValidate(settings, out errors),
+                AllowedQueryOptions.Expand or AllowedQueryOptions.Select => options.SelectExpand.TryValidate(settings, out errors),
+                AllowedQueryOptions.Filter => options.Filter.TryValidate(settings, out errors),
+                AllowedQueryOptions.OrderBy => options.OrderBy.TryValidate(settings, out errors),
+                AllowedQueryOptions.Search => options.Search.TryValidate(settings, out errors),
+                AllowedQueryOptions.Skip => options.Skip.TryValidate(settings, out errors),
+                AllowedQueryOptions.SkipToken => options.SkipToken.TryValidate(settings, out errors),
+                AllowedQueryOptions.Top => options.Top.TryValidate(settings, out errors),
+                AllowedQueryOptions.Format => options.TryValidate(settings, out errors),
+                _ => throw new ArgumentOutOfRangeException(nameof(queryOption))
+            };
+
+            Assert.Equal(settings != null, result);
+            if (settings == null)
+            {
+                Assert.Contains("validationSettings", Assert.Single(errors));
+            }
+            else
+            {
+                Assert.Empty(errors);
+            }
+        }
+    }
+
     [Fact]
     public void TryValidate_CollectsIndependentErrors_WithoutChangingValidate()
     {
