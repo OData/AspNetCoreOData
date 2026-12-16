@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [string] $PackagesFile = "Directory.Packages.props",
-    [string] $NuGetBaseUrl = "https://api.nuget.org/v3-flatcontainer"
+    [string] $NuGetBaseUrl = "https://api.nuget.org/v3-flatcontainer",
+    [ValidatePattern('^[0-9a-f]{40,64}$')]
+    [string] $BaselineRef
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +37,15 @@ function Get-LatestCommonVersion {
 
 $content = Get-Content -LiteralPath $PackagesFile -Raw
 [xml] $packages = $content
+$packageDirectory = (Get-Item -LiteralPath $PackagesFile).Directory.FullName
+$baselineContent = $content
+if ($BaselineRef) {
+    $baselineContent = (git -C $packageDirectory show "$($BaselineRef):Directory.Packages.props") -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the target branch package baseline." }
+}
+[xml] $baselinePackages = $baselineContent
 $changes = @()
+$packagesChanged = $false
 foreach ($family in @(
     @{ Name = "ODataLib"; Prefix = "ODataLib"; Slug = "odatalib"; Packages = @("Microsoft.OData.Core", "Microsoft.OData.Edm", "Microsoft.Spatial") },
     @{ Name = "ModelBuilder"; Prefix = "ODataModelBuilder"; Slug = "modelbuilder"; Packages = @("Microsoft.OData.ModelBuilder") }
@@ -43,8 +53,13 @@ foreach ($family in @(
     $property = "$($family.Prefix)PackageVersion"
     $nodes = $packages.SelectNodes("/Project/PropertyGroup/$property")
     $ranges = $packages.SelectNodes("/Project/PropertyGroup/$($family.Prefix)PackageDependency")
-    if ($nodes.Count -ne 1 -or $ranges.Count -ne 1) {
+    $baselineNodes = $baselinePackages.SelectNodes("/Project/PropertyGroup/$property")
+    $baselineRanges = $baselinePackages.SelectNodes("/Project/PropertyGroup/$($family.Prefix)PackageDependency")
+    if ($nodes.Count -ne 1 -or $ranges.Count -ne 1 -or $baselineNodes.Count -ne 1 -or $baselineRanges.Count -ne 1) {
         throw "Expected exactly one $property and dependency range."
+    }
+    if ($ranges[0].InnerText -cne $baselineRanges[0].InnerText) {
+        throw "The maintenance branch dependency range for $property differs from the target branch."
     }
 
     $rangePattern = '^\[\$\(' + [regex]::Escape($property) + '\),\s*(?<Maximum>\d+(?:\.\d+){1,3})\)$'
@@ -54,30 +69,45 @@ foreach ($family in @(
 
     $maximum = [version] $Matches["Maximum"]
     $previous = [version] $nodes[0].InnerText
-    if ($previous -ge $maximum) { throw "$property is outside its configured range." }
-    $latest = Get-LatestCommonVersion -PackageIds $family.Packages -CurrentVersion $previous -MaximumVersion $maximum
+    $baselineVersion = [version] $baselineNodes[0].InnerText
+    if ($previous -ge $maximum -or $baselineVersion -ge $maximum) { throw "$property is outside its configured range." }
+    $minimum = if ($previous -gt $baselineVersion) { $previous } else { $baselineVersion }
+    $latest = Get-LatestCommonVersion -PackageIds $family.Packages -CurrentVersion $minimum -MaximumVersion $maximum
     Write-Host "$($family.Name): $previous -> $latest"
     if ($latest -ne $previous) {
         $content = [regex]::Replace($content, "(<$property>)[^<]+", "`${1}$latest")
-        $changes += @{ Name = $family.Name; Packages = $family.Packages -join ", "; Previous = $previous; Version = $latest; Slug = $family.Slug }
+        $packagesChanged = $true
+    }
+    if ($latest -ne $baselineVersion) {
+        $changes += @{ Name = $family.Name; Packages = $family.Packages -join ", "; Previous = $baselineVersion; Version = $latest; Slug = $family.Slug }
     }
 }
 
-$packagesChanged = $changes.Count -gt 0
-$settingsFile = Join-Path (Get-Item -LiteralPath $PackagesFile).Directory.FullName "tool/builder.versions.settings.targets"
+$settingsFile = Join-Path $packageDirectory "tool/builder.versions.settings.targets"
 $settingsContent = Get-Content -LiteralPath $settingsFile -Raw
 [xml] $settings = $settingsContent
+$baselineSettingsContent = $settingsContent
+if ($BaselineRef) {
+    $baselineSettingsContent = (git -C $packageDirectory show "$($BaselineRef):tool/builder.versions.settings.targets") -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the target branch date-code baseline." }
+}
+[xml] $baselineSettings = $baselineSettingsContent
 $yearNodes = $settings.SelectNodes("/Project/PropertyGroup/VersionStartYear")
 $years = @($yearNodes | ForEach-Object InnerText | Select-Object -Unique)
-if ($years.Count -ne 1 -or $years[0] -notmatch "^\d{4}$") {
+$baselineYears = @($baselineSettings.SelectNodes("/Project/PropertyGroup/VersionStartYear") | ForEach-Object InnerText | Select-Object -Unique)
+if ($years.Count -ne 1 -or $years[0] -notmatch "^\d{4}$" -or $baselineYears.Count -ne 1 -or $baselineYears[0] -notmatch "^\d{4}$") {
     throw "Expected matching literal VersionStartYear defaults."
 }
 
 $previousYear = [int] $years[0]
+$baselineYear = [int] $baselineYears[0]
 $currentYear = (Get-Date).Year
-$settingsChanged = ($currentYear - $previousYear) -ge 5
+$nextYear = [Math]::Max($previousYear, $baselineYear)
+if (($currentYear - [Math]::Min($previousYear, $baselineYear)) -ge 5) {
+    $nextYear = [Math]::Max($nextYear, ($currentYear - 1))
+}
+$settingsChanged = $nextYear -ne $previousYear
 if ($settingsChanged) {
-    $nextYear = $currentYear - 1
     $commentPattern = '(year minus )\d{4}'
     if ([regex]::Matches($settingsContent, $commentPattern).Count -ne 1) {
         throw "Expected exactly one date-code year comment."
@@ -85,8 +115,10 @@ if ($settingsChanged) {
 
     $settingsContent = [regex]::Replace($settingsContent, '(<VersionStartYear\b[^>]*>)\d{4}(</VersionStartYear>)', "`${1}$nextYear`${2}")
     $settingsContent = [regex]::Replace($settingsContent, $commentPattern, "`${1}$nextYear")
-    $changes += @{ Name = "VersionStartYear"; Packages = "VersionStartYear (tool/builder.versions.settings.targets)"; Previous = $previousYear; Version = $nextYear; Slug = "versionstartyear" }
     Write-Host "VersionStartYear: $previousYear -> $nextYear"
+}
+if ($nextYear -ne $baselineYear) {
+    $changes += @{ Name = "VersionStartYear"; Packages = "VersionStartYear (tool/builder.versions.settings.targets)"; Previous = $baselineYear; Version = $nextYear; Slug = "versionstartyear" }
 }
 
 if ($packagesChanged) {
@@ -97,8 +129,10 @@ if ($settingsChanged) {
 }
 
 if ($env:GITHUB_OUTPUT) {
-    "changed=$($changes.Count -gt 0)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
-    "summary=Update $(($changes | ForEach-Object { "$($_.Name) to $($_.Version)" }) -join ' and ')" >> $env:GITHUB_OUTPUT
+    "changed=$($packagesChanged -or $settingsChanged)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+    "has-updates=$($changes.Count -gt 0)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+    $summary = if ($changes.Count -gt 0) { "Update $(($changes | ForEach-Object { "$($_.Name) to $($_.Version)" }) -join ' and ')" } else { "Align OData maintenance settings with the target branch" }
+    "summary=$summary" >> $env:GITHUB_OUTPUT
     "version-suffix=$(($changes | ForEach-Object { "$($_.Slug)-$($_.Version)" }) -join '-')" >> $env:GITHUB_OUTPUT
     "body<<DEPENDENCY_CHANGES" >> $env:GITHUB_OUTPUT
     "| Component | Previous | Updated |`n| --- | --- | --- |" >> $env:GITHUB_OUTPUT
