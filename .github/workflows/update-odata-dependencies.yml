@@ -49,18 +49,73 @@ jobs:
           ref: ${{ matrix.branch }}
           path: target
           persist-credentials: false
+          fetch-depth: 0
+      - name: Find existing maintenance pull request
+        id: existing
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ matrix.branch }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $targetHead = git rev-parse HEAD
+          "target-head=$targetHead" >> $env:GITHUB_OUTPUT
+          $prefix = "auto/update-odata-dependencies-$env:TARGET_BRANCH"
+          $pages = gh api --paginate --slurp --method GET "repos/$env:GITHUB_REPOSITORY/pulls" -f state=open -f "base=$env:TARGET_BRANCH" -f per_page=100 | ConvertFrom-Json -NoEnumerate
+          $existing = @($pages | ForEach-Object { $_ } | Where-Object {
+              $_.head.repo.full_name -eq $env:GITHUB_REPOSITORY -and ($_.head.ref -ceq $prefix -or $_.head.ref.StartsWith("$prefix-", [StringComparison]::Ordinal))
+          })
+          if ($existing.Count -gt 1) {
+              throw "Multiple maintenance PRs already exist for $env:TARGET_BRANCH. Resolve them before retrying."
+          }
+          if ($existing.Count -eq 1) {
+              $pr = $existing[0]
+              $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+              git @gitAuth fetch origin "refs/heads/$($pr.head.ref)"
+              $head = git rev-parse FETCH_HEAD
+              if ($head -cne $pr.head.sha) {
+                  throw "The maintenance PR changed during inspection."
+              }
+              $mergeBase = git merge-base HEAD FETCH_HEAD
+              $files = @(git diff --name-only HEAD...FETCH_HEAD)
+              foreach ($file in $files) {
+                  if ($file -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets")) {
+                      throw "The maintenance PR contains an unrelated file: $file"
+                  }
+                  $before = (git show "$($mergeBase):$file") -join "`n"
+                  $published = (git show "FETCH_HEAD:$file") -join "`n"
+                  $pattern = if ($file -eq "Directory.Packages.props") { '(<(?:ODataLibPackageVersion|ODataModelBuilderPackageVersion)>)[^<]+(</(?:ODataLibPackageVersion|ODataModelBuilderPackageVersion)>)' } else { '(<VersionStartYear\b[^>]*>)\d{4}(</VersionStartYear>)' }
+                  $before = [regex]::Replace($before, $pattern, '${1}MAINTAINED_VALUE${2}')
+                  $published = [regex]::Replace($published, $pattern, '${1}MAINTAINED_VALUE${2}')
+                  if ($file -eq "tool/builder.versions.settings.targets") {
+                      $before = [regex]::Replace($before, '(year minus )\d{4}', '${1}MAINTAINED_YEAR')
+                      $published = [regex]::Replace($published, '(year minus )\d{4}', '${1}MAINTAINED_YEAR')
+                  }
+                  if ($before -cne $published) {
+                      throw "The maintenance PR changes more than the maintained version values: $file"
+                  }
+              }
+              git switch --detach $head
+              "pull-request=$($pr.number)" >> $env:GITHUB_OUTPUT
+              "branch=$($pr.head.ref)" >> $env:GITHUB_OUTPUT
+              "head=$head" >> $env:GITHUB_OUTPUT
+              Write-Host "Reusing maintenance PR $($pr.html_url)"
+          }
       - name: Install .NET SDKs
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: ${{ matrix.sdk }}
       - name: Find dependency and date-code updates
         id: update
-        run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props
+        env:
+          BASELINE_REF: ${{ steps.existing.outputs.target-head }}
+        run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -PackagesFile target/Directory.Packages.props -BaselineRef $env:BASELINE_REF
       - name: Restore all target frameworks
-        if: steps.update.outputs.changed == 'true'
+        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true'
         run: dotnet restore target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
-      - name: Open maintenance pull request
-        if: steps.update.outputs.changed == 'true'
+      - name: Open or refresh maintenance pull request
+        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true'
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,22 +123,60 @@ jobs:
           UPDATE_SUMMARY: ${{ steps.update.outputs.summary }}
           VERSION_SUFFIX: ${{ steps.update.outputs.version-suffix }}
           UPDATE_BODY: ${{ steps.update.outputs.body }}
+          EXISTING_PULL_REQUEST: ${{ steps.existing.outputs.pull-request }}
+          EXISTING_BRANCH: ${{ steps.existing.outputs.branch }}
+          EXISTING_HEAD: ${{ steps.existing.outputs.head }}
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          $branch = "auto/update-odata-dependencies-$env:TARGET_BRANCH-$env:VERSION_SUFFIX"
+          $files = @(git diff --name-only)
+          if (($files.Count -eq 0 -and !$env:EXISTING_PULL_REQUEST) -or @($files | Where-Object { $_ -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets") }).Count -gt 0) {
+              throw "Expected only dependency or date-code changes."
+          }
+          if (@(git diff --cached --name-only).Count) { throw "Unexpected staged changes." }
+
+          $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+          $body = "## Summary`n`n$env:UPDATE_BODY`n`n## Validation`n`nAll declared target frameworks of the main library restored successfully. Dependencies remain stable and within the configured ranges."
+          $identity = if ($env:VERSION_SUFFIX) { "OData-Maintenance-Update: $env:VERSION_SUFFIX" } else { "" }
+          if ($identity) { $body += "`n`n<!-- $identity -->" }
+          if ($env:EXISTING_PULL_REQUEST) {
+              $existing = gh pr view $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --json state,headRefName,headRefOid,baseRefName,isCrossRepository,title,body | ConvertFrom-Json
+              if ($existing.state -ne "OPEN" -or $existing.isCrossRepository -or $existing.baseRefName -cne $env:TARGET_BRANCH -or $existing.headRefName -cne $env:EXISTING_BRANCH -or $existing.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:EXISTING_HEAD) {
+                  throw "The maintenance PR changed after validation."
+              }
+              $recordedIdentity = @(git log -1 --format=%B | Where-Object { $_ -cmatch '^OData-Maintenance-Update: ' })
+              if ($files.Count -gt 0 -or ($identity -and ($recordedIdentity.Count -ne 1 -or $recordedIdentity[0] -cne $identity))) {
+                  if ($files.Count -gt 0) { git add -- $files }
+                  git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --allow-empty -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -m $identity
+                  git @gitAuth push "--force-with-lease=refs/heads/$($env:EXISTING_BRANCH):$($env:EXISTING_HEAD)" origin "HEAD:refs/heads/$env:EXISTING_BRANCH"
+              }
+              if ($existing.title -cne "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -or $existing.body.Replace("`r`n", "`n").TrimEnd() -cne $body.Replace("`r`n", "`n").TrimEnd()) {
+                  gh pr edit $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body
+              }
+              exit 0
+          }
+
+          $prefix = "auto/update-odata-dependencies-$env:TARGET_BRANCH"
+          $branch = "$prefix-$env:VERSION_SUFFIX"
+          if (!$env:VERSION_SUFFIX) { throw "Missing maintenance update identity." }
           $existing = gh pr list --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --state all --json url --jq '.[0].url'
           if ($existing) {
               Write-Host "Leaving existing maintenance PR unchanged: $existing"
               exit 0
           }
-
-          $files = @(git diff --name-only)
-          if ($files.Count -eq 0 -or @($files | Where-Object { $_ -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets") }).Count -gt 0) {
-              throw "Expected only dependency or date-code changes."
+          $pages = gh api --paginate --slurp --method GET "repos/$env:GITHUB_REPOSITORY/pulls" -f state=closed -f "base=$env:TARGET_BRANCH" -f per_page=100 | ConvertFrom-Json -NoEnumerate
+          $closed = @($pages | ForEach-Object { $_ } | Where-Object {
+              !$_.merged_at -and $_.head.repo.full_name -eq $env:GITHUB_REPOSITORY -and ($_.head.ref -ceq $prefix -or $_.head.ref.StartsWith("$prefix-", [StringComparison]::Ordinal))
+          })
+          foreach ($pr in $closed) {
+              $message = (gh api "repos/$env:GITHUB_REPOSITORY/git/commits/$($pr.head.sha)" --jq '.message') -join "`n"
+              $recorded = @($message -split '\r?\n' | Where-Object { $_ -cmatch '^OData-Maintenance-Update: ' })
+              if ($recorded.Count -gt 1) { throw "The closed maintenance PR has ambiguous update identities: $($pr.html_url)" }
+              if (($recorded.Count -eq 1 -and $recorded[0] -ceq $identity) -or ($recorded.Count -eq 0 -and ([string]$pr.body).Contains("<!-- $identity -->"))) {
+                  Write-Host "Leaving declined maintenance update unchanged: $($pr.html_url)"
+                  exit 0
+              }
           }
-
-          $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
           $remote = git @gitAuth ls-remote --heads origin "refs/heads/$branch"
           if ($remote) {
               git @gitAuth fetch origin "refs/heads/$branch"
@@ -102,9 +195,7 @@ jobs:
           else {
               git switch -c $branch
               git add -- $files
-              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH"
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -m $identity
               git @gitAuth push origin "HEAD:refs/heads/$branch"
           }
-
-          $body = "## Summary`n`n$env:UPDATE_BODY`n`n## Validation`n`nAll declared target frameworks of the main library restored successfully. Dependencies remain stable and within the configured ranges."
           gh pr create --repo $env:GITHUB_REPOSITORY --base $env:TARGET_BRANCH --head $branch --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body
