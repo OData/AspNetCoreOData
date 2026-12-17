@@ -86,6 +86,10 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
             }
         }
 
+        // Classify the root update here; nested resources share the request but may need their keys for identification.
+        bool isPatchOrPutMethod = HttpMethods.IsPatch(readContext.Request?.Method) || HttpMethods.IsPut(readContext.Request?.Method);
+        readContext.IgnoreEntityKeys = readContext.IsDeltaOfT && structuredType.IsEntity() && isPatchOrPutMethod;
+
         ODataReader odataReader = await messageReader
             .CreateODataResourceReaderAsync(navigationSource, structuredType.StructuredDefinition()).ConfigureAwait(false);
         ODataResourceWrapper topLevelResource = await odataReader.ReadResourceOrResourceSetAsync().ConfigureAwait(false)
@@ -269,7 +273,15 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
 
             if (readContext.IsDeltaOfT || readContext.IsDeltaDeleted)
             {
-                IEnumerable<string> updatablePoperties = model.GetAllProperties(structuredType.StructuredDefinition());
+                ICollection<string> updatablePoperties = model.GetAllProperties(structuredType.StructuredDefinition());
+                if (readContext.IgnoreEntityKeys && structuredType.IsEntity())
+                {
+                    // Exclude keys before Delta construction so PATCH cannot copy supplied keys and PUT cannot reset omitted keys.
+                    foreach (IEdmStructuralProperty key in structuredType.AsEntity().Key())
+                    {
+                        updatablePoperties.Remove(model.GetClrPropertyName(key));
+                    }
+                }
 
                 if (structuredType.IsOpen())
                 {
