@@ -40,7 +40,7 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     private HashSet<string> _changedProperties;
 
     // Nested resources or structures changed at this level.
-    private IDictionary<string, object> _deltaNestedResources;
+    private Dictionary<string, object> _deltaNestedResources;
 
     private T _instance;
     private Type _structuredType;
@@ -49,6 +49,20 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     private readonly PropertyInfo _dynamicDictionaryPropertyinfo;
     private HashSet<string> _changedDynamicProperties;
     private IDictionary<string, object> _dynamicDictionaryCache;
+    private Dictionary<string, DynamicDeltaEntry> _originalDynamicDeltaValues;
+
+    private readonly struct DynamicDeltaEntry
+    {
+        public DynamicDeltaEntry(IDelta delta, object source)
+        {
+            Delta = delta;
+            Source = source;
+        }
+
+        public IDelta Delta { get; }
+
+        public object Source { get; }
+    }
 
     /// <summary>
     /// Initializes a new instance of <see cref="Delta{T}"/>.
@@ -167,6 +181,20 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
 
                 _dynamicDictionaryCache[name] = value;
                 _changedDynamicProperties.Add(name);
+                if (value is IDelta delta)
+                {
+                    if (_originalDynamicDeltaValues == null)
+                    {
+                        _originalDynamicDeltaValues = new Dictionary<string, DynamicDeltaEntry>();
+                    }
+
+                    _originalDynamicDeltaValues[name] = new DynamicDeltaEntry(delta, value);
+                }
+                else
+                {
+                    _originalDynamicDeltaValues?.Remove(name);
+                }
+
                 return true;
             }
         }
@@ -316,6 +344,11 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
         return _instance;
     }
 
+    internal override bool IsCurrentInstance(object instance)
+    {
+        return GetType() == typeof(Delta<T>) && ReferenceEquals(_instance, instance);
+    }
+
     /// <summary>
     /// Returns the known properties that have been modified through this <see cref="Delta"/> as an
     /// <see cref="IEnumerable{T}" /> of property Names.
@@ -324,7 +357,10 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     /// </summary>
     public override IEnumerable<string> GetChangedPropertyNames()
     {
-        return _changedProperties.Intersect(_updatableProperties).Concat(_deltaNestedResources.Keys);
+        // Filter the changed structural properties and the changed nested resources by the updatable
+        // properties in a single pass, so a name removed from UpdatableProperties is excluded whether
+        // it is a structural property or a nested resource.
+        return _changedProperties.Concat(_deltaNestedResources.Keys).Intersect(_updatableProperties);
     }
 
     /// <summary>
@@ -343,7 +379,39 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     /// </summary>
     public override IDictionary<string, object> GetDeltaNestedNavigationProperties()
     {
-        return _deltaNestedResources;
+        // Keep this consistent with GetChangedPropertyNames: only expose nested resources whose
+        // name is still in UpdatableProperties, so a nested resource removed from the list after
+        // deserialization is neither reported nor written.
+        if (_deltaNestedResources.Count == 0)
+        {
+            return _deltaNestedResources;
+        }
+
+        bool anyTrimmed = false;
+        foreach (string nestedResourceName in _deltaNestedResources.Keys)
+        {
+            if (!_updatableProperties.Contains(nestedResourceName))
+            {
+                anyTrimmed = true;
+                break;
+            }
+        }
+
+        if (!anyTrimmed)
+        {
+            return _deltaNestedResources;
+        }
+
+        Dictionary<string, object> updatableNestedResources = new Dictionary<string, object>(_deltaNestedResources.Count);
+        foreach (KeyValuePair<string, object> pair in _deltaNestedResources)
+        {
+            if (_updatableProperties.Contains(pair.Key))
+            {
+                updatableNestedResources.Add(pair.Key, pair.Value);
+            }
+        }
+
+        return updatableNestedResources;
     }
 
     /// <summary>
@@ -352,6 +420,13 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     /// </summary>
     /// <param name="original">The entity to be updated.</param>
     public void CopyChangedValues(T original)
+    {
+        bool? classificationComplete = null;
+        HashSet<Delta> nonReusableDeltas = null;
+        CopyChangedValues(original, this, ref classificationComplete, ref nonReusableDeltas);
+    }
+
+    private void CopyChangedValues(T original, Delta classificationRoot, ref bool? classificationComplete, ref HashSet<Delta> nonReusableDeltas)
     {
         if (original == null)
         {
@@ -375,11 +450,21 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
             propertyToCopy.Copy(_instance, original);
         }
 
-        CopyChangedDynamicValues(original);
+        if (_dynamicDictionaryPropertyinfo != null)
+        {
+            CopyChangedDynamicValues(original, classificationRoot, ref classificationComplete, ref nonReusableDeltas);
+        }
 
         // For nested resources.
         foreach (string nestedResourceName in _deltaNestedResources.Keys)
         {
+            // Skip nested resources that are not in the updatable properties list,
+            // consistent with how the structural properties above are handled.
+            if (!_updatableProperties.Contains(nestedResourceName))
+            {
+                continue;
+            }
+
             // Patch for each nested resource changed under this T.
             dynamic deltaNestedResource = _deltaNestedResources[nestedResourceName];
 
@@ -400,12 +485,16 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
 
             if (originalNestedResource == null)
             {
-                // When patching original target of null value, directly set nested resource.
-                dynamic deltaObject = _deltaNestedResources[nestedResourceName];
-                dynamic instance = deltaObject.GetInstance();
-
-                // Recursively patch up the instance with the nested resources.
-                deltaObject.CopyChangedValues(instance);
+                object deltaObject = _deltaNestedResources[nestedResourceName];
+                object instance = null;
+                bool copied = deltaObject is Delta participatingDelta && TryCopyParticipatingDelta(
+                    participatingDelta, original: null, classificationRoot, ref classificationComplete, ref nonReusableDeltas, out instance);
+                if (!copied)
+                {
+                    dynamic legacyDelta = deltaObject;
+                    instance = legacyDelta.GetInstance();
+                    legacyDelta.CopyChangedValues((dynamic)instance);
+                }
 
                 _allProperties[nestedResourceName].SetValue(original, instance);
             }
@@ -424,9 +513,103 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
                     _structuredType.GetProperty(nestedResourceName).SetValue(original, (object)originalNestedResource);
                 }
 
-                deltaNestedResource.CopyChangedValues(originalNestedResource);
+                object copiedNestedResource;
+                bool copied = deltaNestedResource is Delta participatingDelta && TryCopyParticipatingDelta(
+                    participatingDelta, (object)originalNestedResource, classificationRoot, ref classificationComplete, ref nonReusableDeltas, out copiedNestedResource);
+                if (!copied)
+                {
+                    deltaNestedResource.CopyChangedValues(originalNestedResource);
+                }
             }
         }
+    }
+
+    // Classify once per copy operation so every null target under a shared graph uses
+    // the same selection decision while unrelated reusable siblings keep their identity.
+    internal override bool CollectNonReusableDeltas(ref HashSet<Delta> nonReusableDeltas)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+
+        bool isNonReusable = false;
+        foreach (string propertyName in _changedProperties)
+        {
+            if (!_updatableProperties.Contains(propertyName))
+            {
+                isNonReusable = true;
+                break;
+            }
+        }
+
+        foreach (KeyValuePair<string, object> nestedResource in _deltaNestedResources)
+        {
+            if (nestedResource.Value is IDeltaSet)
+            {
+                continue;
+            }
+
+            if (!_updatableProperties.Contains(nestedResource.Key))
+            {
+                isNonReusable = true;
+                continue;
+            }
+
+            if (nestedResource.Value is Delta nestedDelta && nestedDelta.CollectNonReusableDeltas(ref nonReusableDeltas))
+            {
+                isNonReusable = true;
+            }
+        }
+
+        if (_dynamicDictionaryCache != null)
+        {
+            foreach (string dynamicPropertyName in _changedDynamicProperties)
+            {
+                object dynamicPropertyValue = _dynamicDictionaryCache[dynamicPropertyName];
+                IDelta dynamicValue = dynamicPropertyValue as IDelta ?? ResolveDynamicDelta(dynamicPropertyName, dynamicPropertyValue);
+                if (dynamicValue is Delta dynamicDelta && dynamicDelta.CollectNonReusableDeltas(ref nonReusableDeltas))
+                {
+                    isNonReusable = true;
+                }
+            }
+        }
+
+        if (isNonReusable)
+        {
+            if (nonReusableDeltas == null)
+            {
+                nonReusableDeltas = new HashSet<Delta>(ReferenceEqualityComparer.Instance);
+            }
+
+            nonReusableDeltas.Add(this);
+        }
+
+        return isNonReusable;
+    }
+
+    internal override bool TryCopyChangedValues(object original, Delta classificationRoot, ref bool? classificationComplete, ref HashSet<Delta> nonReusableDeltas, out object result)
+    {
+        if (original == null && classificationComplete != true)
+        {
+            classificationRoot.CollectNonReusableDeltas(ref nonReusableDeltas);
+            classificationComplete = true;
+        }
+
+        T target = original == null
+            ? nonReusableDeltas == null || !nonReusableDeltas.Contains(this)
+                ? _instance
+                : Activator.CreateInstance(_structuredType) as T
+            : (T)original;
+
+        if (GetType() == typeof(Delta<T>))
+        {
+            CopyChangedValues(target, classificationRoot, ref classificationComplete, ref nonReusableDeltas);
+        }
+        else
+        {
+            dynamic legacyDelta = this;
+            legacyDelta.CopyChangedValues(target);
+        }
+        result = target;
+        return true;
     }
 
     /// <summary>
@@ -650,6 +833,7 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
 
         _changedDynamicProperties = new HashSet<string>();
         _dynamicDictionaryCache = null;
+        _originalDynamicDeltaValues = null;
     }
 
     private void InitializeProperties(IEnumerable<string> updatableProperties)
@@ -700,7 +884,7 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
     }
 
     // Copy changed dynamic properties and leave the unchanged dynamic properties
-    private void CopyChangedDynamicValues(T targetEntity)
+    private void CopyChangedDynamicValues(T targetEntity, Delta classificationRoot, ref bool? classificationComplete, ref HashSet<Delta> nonReusableDeltas)
     {
         if (_dynamicDictionaryPropertyinfo == null)
         {
@@ -729,20 +913,44 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
         foreach (string dynamicPropertyName in _changedDynamicProperties)
         {
             object dynamicPropertyValue = fromDictionary[dynamicPropertyName];
+            IDelta deltaValue = ResolveDynamicDelta(dynamicPropertyName, dynamicPropertyValue);
 
             // a dynamic property value equal to null, it means to remove this dynamic property
-            if (dynamicPropertyValue == null)
+            if (dynamicPropertyValue == null && deltaValue == null)
             {
                 tempDictionary.Remove(dynamicPropertyName);
             }
             else
             {
-                if (dynamicPropertyValue is IDelta)
+                if (deltaValue is Delta participatingDelta)
                 {
-                    dynamic deltaObject = dynamicPropertyValue;
-                    dynamic instance = deltaObject.GetInstance();
+                    if (classificationComplete != true)
+                    {
+                        classificationRoot.CollectNonReusableDeltas(ref nonReusableDeltas);
+                        classificationComplete = true;
+                    }
 
-                    deltaObject.CopyChangedValues(instance);
+                    object instance;
+                    if (!(dynamicPropertyValue is IDelta) && participatingDelta.IsCurrentInstance(dynamicPropertyValue) &&
+                        (nonReusableDeltas == null || !nonReusableDeltas.Contains(participatingDelta)))
+                    {
+                        instance = dynamicPropertyValue;
+                    }
+                    else if (!TryCopyParticipatingDelta(
+                        participatingDelta, original: null, classificationRoot, ref classificationComplete, ref nonReusableDeltas, out instance))
+                    {
+                        dynamic legacyDelta = deltaValue;
+                        instance = legacyDelta.GetInstance();
+                        legacyDelta.CopyChangedValues((dynamic)instance);
+                    }
+
+                    tempDictionary[dynamicPropertyName] = instance;
+                }
+                else if (deltaValue != null)
+                {
+                    dynamic legacyDelta = deltaValue;
+                    dynamic instance = legacyDelta.GetInstance();
+                    legacyDelta.CopyChangedValues(instance);
                     tempDictionary[dynamicPropertyName] = instance;
                 }
                 else
@@ -754,6 +962,61 @@ public class Delta<T> : Delta, IDelta, ITypedDelta where T : class
 
         CopyDynamicPropertyDictionary(tempDictionary, toDictionary, _dynamicDictionaryPropertyinfo,
             targetEntity);
+
+        if (ReferenceEquals(targetEntity, _instance) && _originalDynamicDeltaValues != null)
+        {
+            IDictionary<string, object> materializedDictionary =
+                GetDynamicPropertyDictionary(_dynamicDictionaryPropertyinfo, targetEntity, create: false);
+            foreach (string dynamicPropertyName in _changedDynamicProperties)
+            {
+                if (materializedDictionary != null && _originalDynamicDeltaValues.TryGetValue(dynamicPropertyName, out DynamicDeltaEntry entry) &&
+                    materializedDictionary.TryGetValue(dynamicPropertyName, out object materializedValue))
+                {
+                    _originalDynamicDeltaValues[dynamicPropertyName] =
+                        new DynamicDeltaEntry(entry.Delta, materializedValue);
+                }
+            }
+        }
+    }
+
+    // A self-copy replaces a dynamic Delta value with its materialized instance. Retain
+    // both references so later selection or Clear changes still reach the original Delta.
+    private IDelta ResolveDynamicDelta(string name, object value)
+    {
+        if (_originalDynamicDeltaValues != null &&
+            _originalDynamicDeltaValues.TryGetValue(name, out DynamicDeltaEntry entry))
+        {
+            if (ReferenceEquals(value, entry.Delta) || ReferenceEquals(value, entry.Source))
+            {
+                return entry.Delta;
+            }
+
+            _originalDynamicDeltaValues.Remove(name);
+        }
+
+        if (value is IDelta delta)
+        {
+            if (_originalDynamicDeltaValues == null)
+            {
+                _originalDynamicDeltaValues = new Dictionary<string, DynamicDeltaEntry>();
+            }
+
+            _originalDynamicDeltaValues[name] = new DynamicDeltaEntry(delta, value);
+            return delta;
+        }
+
+        return null;
+    }
+
+    private bool TryCopyParticipatingDelta(Delta delta, object original, Delta classificationRoot, ref bool? classificationComplete, ref HashSet<Delta> nonReusableDeltas, out object result)
+    {
+        if (original == null && classificationComplete != true)
+        {
+            classificationRoot.CollectNonReusableDeltas(ref nonReusableDeltas);
+            classificationComplete = true;
+        }
+
+        return delta.TryCopyChangedValues(original, classificationRoot, ref classificationComplete, ref nonReusableDeltas, out result);
     }
 
     // Missing dynamic structural properties MUST be removed or set to null in *Put*

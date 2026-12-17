@@ -48,6 +48,9 @@ public abstract partial class QueryBinder
             typeof(string),
             Type.MakeGenericMethodParameter(0).MakeByRefType()
         });
+
+    internal static readonly MethodInfo GetDeclaredClrPropertyMethodInfo = typeof(QueryBinder).GetMethod(
+        nameof(GetDeclaredClrProperty), BindingFlags.NonPublic | BindingFlags.Static);
     #endregion
 
     #region Bind methods
@@ -291,8 +294,18 @@ public abstract partial class QueryBinder
 
         if (context.ElementClrType.IsDynamicTypeWrapper())
         {
-            return GetFlattenedPropertyExpression(openCollectionNode.Name, context) ?? Expression.Property(
-                Bind(openCollectionNode.Source, context), openCollectionNode.Name);
+            Expression flattenedProperty = GetFlattenedPropertyExpression(openCollectionNode.Name, context);
+            if (flattenedProperty != null)
+            {
+                return flattenedProperty;
+            }
+
+            if (!context.ElementClrType.IsComputeWrapper(out _))
+            {
+                throw new ODataException(Error.Format(
+                    SRResources.PropertyOrPathWasRemovedFromContext,
+                    openCollectionNode.Name));
+            }
         }
 
         if (context.ComputedProperties.TryGetValue(openCollectionNode.Name, out ComputeExpression computedProperty))
@@ -326,7 +339,18 @@ public abstract partial class QueryBinder
 
         if (context.ElementClrType.IsDynamicTypeWrapper())
         {
-            return GetFlattenedPropertyExpression(GetFullPropertyPath(openNode), context) ?? Expression.Property(Bind(openNode.Source, context), openNode.Name);
+            Expression flattenedProperty = GetFlattenedPropertyExpression(GetFullPropertyPath(openNode), context);
+            if (flattenedProperty != null)
+            {
+                return flattenedProperty;
+            }
+
+            if (!context.ElementClrType.IsComputeWrapper(out _))
+            {
+                throw new ODataException(Error.Format(
+                    SRResources.PropertyOrPathWasRemovedFromContext,
+                    GetFullPropertyPath(openNode)));
+            }
         }
 
         if (context.ComputedProperties.TryGetValue(openNode.Name, out ComputeExpression computedProperty))
@@ -636,12 +660,21 @@ public abstract partial class QueryBinder
     {
         CheckArgumentNull(node, context);
 
-        switch (node.Name)
+        context.EnterFunctionCall();
+
+        try
         {
-            case ClrCanonicalFunctions.CastFunctionName:
-                return BindSingleResourceCastFunctionCall(node, context);
-            default:
-                throw Error.NotSupported(SRResources.ODataFunctionNotSupported, node.Name);
+            switch (node.Name)
+            {
+                case ClrCanonicalFunctions.CastFunctionName:
+                    return BindSingleResourceCastFunctionCall(node, context);
+                default:
+                    throw Error.NotSupported(SRResources.ODataFunctionNotSupported, node.Name);
+            }
+        }
+        finally
+        {
+            context.LeaveFunctionCall();
         }
     }
 
@@ -991,6 +1024,12 @@ public abstract partial class QueryBinder
         switch (node.Kind)
         {
             case QueryNodeKind.ResourceRangeVariableReference:
+                if (baseElement != null)
+                {
+                    // The range variable represents the supplied root when binding relative to an unwrapped wrapper.
+                    return baseElement;
+                }
+
                 return context.CurrentParameter.Type.IsFlatteningWrapper()
                     ? (Expression)Expression.Property(context.CurrentParameter, QueryConstants.FlatteningWrapperSourceProperty)
                     : context.CurrentParameter;
@@ -1020,7 +1059,16 @@ public abstract partial class QueryBinder
 
             case QueryNodeKind.SingleValueOpenPropertyAccess:
                 SingleValueOpenPropertyAccessNode openNode = node as SingleValueOpenPropertyAccessNode;
-                return GetFlattenedPropertyExpression(openNode.Name, context) ?? CreateOpenPropertyAccessExpression(openNode, context);
+                if (baseElement != null
+                    && openNode.Name == QueryConstants.ComputeWrapperInstanceProperty
+                    && openNode.Source is ResourceRangeVariableReferenceNode)
+                {
+                    // The wrapper's Instance segment is already represented by the unwrapped base expression.
+                    return baseElement;
+                }
+
+                return GetFlattenedPropertyExpression(openNode.Name, context)
+                    ?? CreateOpenPropertyAccessExpression(openNode, context, baseElement);
 
             case QueryNodeKind.None:
             case QueryNodeKind.SingleNavigationNode:
@@ -1075,20 +1123,66 @@ public abstract partial class QueryBinder
     /// <returns>The LINQ <see cref="Expression"/> created.</returns>
     public virtual Expression CreateOpenPropertyAccessExpression(SingleValueOpenPropertyAccessNode openNode, QueryBinderContext context)
     {
-        Expression source = BindAccessExpression(openNode.Source, context);
+        return CreateOpenPropertyAccessExpression(openNode, context, baseElement: null);
+    }
 
-        // First check that property exists in source
-        // It's the case when we are apply transformation based on earlier transformation
-        if (source.Type.GetProperty(openNode.Name) != null)
+    private Expression CreateOpenPropertyAccessExpression(
+        SingleValueOpenPropertyAccessNode openNode,
+        QueryBinderContext context,
+        Expression baseElement)
+    {
+        Expression source;
+        if (baseElement != null)
         {
-            return Expression.Property(source, openNode.Name);
+            source = BindAccessExpression(openNode.Source, context, baseElement);
+        }
+        else if (context.ElementClrType.IsDynamicTypeWrapper())
+        {
+            source = BindAccessExpression(
+                openNode.Source,
+                context,
+                UnwrapComputeWrapper(context.CurrentParameter));
+        }
+        else
+        {
+            source = BindAccessExpression(openNode.Source, context);
+        }
+
+        if (source.Type.IsDynamicTypeWrapper())
+        {
+            throw new ODataException(Error.Format(
+                SRResources.PropertyOrPathWasRemovedFromContext,
+                openNode.Name));
+        }
+
+        // If the segment names a property declared in the model, bind to it directly (e.g. it exists
+        // on the source type after an earlier $apply transformation), mapping the EDM name to the CLR
+        // name. Otherwise fall through to the dynamic property container below.
+        PropertyInfo declaredClrProperty = GetDeclaredClrProperty(source.Type, openNode.Name, context.Model);
+        if (declaredClrProperty != null)
+        {
+            IEdmProperty edmProperty = (context.Model.GetEdmType(source.Type) as IEdmStructuredType)?.FindProperty(openNode.Name);
+            return edmProperty == null ? Expression.Property(source, declaredClrProperty) : CreatePropertyAccessExpression(source, context, edmProperty, GetFullPropertyPath(openNode));
         }
 
         // Property doesn't exists go for dynamic properties dictionary
-        PropertyInfo prop = GetDynamicPropertyContainer(openNode, context);
+        PropertyInfo prop = GetDynamicPropertyContainer(
+            source.Type,
+            openNode.Kind,
+            context.Model);
         MemberExpression propertyAccessExpression = Expression.Property(source, prop.Name);
 
-        return CreateDynamicPropertyAccessExpression(propertyAccessExpression, openNode.Name, context);
+        return CreateDynamicPropertyAccessExpression(propertyAccessExpression, openNode.Name, context, source);
+    }
+
+    private static Expression UnwrapComputeWrapper(Expression source)
+    {
+        while (source.Type.IsComputeWrapper(out _))
+        {
+            source = Expression.Property(source, QueryConstants.ComputeWrapperInstanceProperty);
+        }
+
+        return source;
     }
     #endregion
 
@@ -1170,6 +1264,12 @@ public abstract partial class QueryBinder
         }
 
         return GetDynamicPropertyContainer(openCollectionNode.Source.TypeReference, openCollectionNode.Kind, context.Model);
+    }
+
+    private static PropertyInfo GetDynamicPropertyContainer(Type sourceType, QueryNodeKind queryNodeKind, IEdmModel model)
+    {
+        IEdmTypeReference edmTypeReference = model.GetEdmTypeReference(sourceType);
+        return GetDynamicPropertyContainer(edmTypeReference, queryNodeKind, model);
     }
 
     /// <summary>
@@ -1475,13 +1575,16 @@ public abstract partial class QueryBinder
     {
         Type constantType = context.Model.GetClrType(edmTypeReference, context.AssembliesResolver);
 
+        if (edmTypeReference != null && edmTypeReference.IsEnum())
+        {
+            constantType = Nullable.GetUnderlyingType(constantType) ?? constantType;
+        }
+
         if (value != null && edmTypeReference != null && edmTypeReference.IsEnum())
         {
             ODataEnumValue odataEnumValue = (ODataEnumValue)value;
             string strValue = odataEnumValue.Value;
             Contract.Assert(strValue != null);
-
-            constantType = Nullable.GetUnderlyingType(constantType) ?? constantType;
 
             IEdmEnumType enumType = edmTypeReference.AsEnum().EnumDefinition();
             ClrEnumMemberAnnotation memberMapAnnotation = context.Model.GetClrEnumMemberAnnotation(enumType);
@@ -1638,6 +1741,7 @@ public abstract partial class QueryBinder
         string nameToAdd = null;
         Type resultType = null;
         MemberInitExpression nextExpression = null;
+        MemberInitExpression next1Expression = null;
         Expression nestedExpression = null;
         foreach (MemberAssignment expr in expression.Bindings.OfType<MemberAssignment>())
         {
@@ -1645,6 +1749,10 @@ public abstract partial class QueryBinder
             if (initExpr != null && expr.Member.Name == QueryConstants.AggregationPropertyContainerNextProperty)
             {
                 nextExpression = initExpr;
+            }
+            else if (initExpr != null && expr.Member.Name == QueryConstants.AggregationPropertyContainerNext1Property && typeof(AggregationPropertyContainer).IsAssignableFrom(expression.Type))
+            {
+                next1Expression = initExpr;
             }
             else if (expr.Member.Name == QueryConstants.AggregationPropertyContainerNameProperty)
             {
@@ -1684,6 +1792,12 @@ public abstract partial class QueryBinder
         if (nextExpression != null)
         {
             CollectAssignments(flattenPropertyContainer, Expression.Property(source, QueryConstants.AggregationPropertyContainerNextProperty), nextExpression, prefix);
+        }
+
+        if (next1Expression != null)
+        {
+            Expression defaultContainer = Expression.Convert(source, typeof(AggregationPropertyContainer));
+            CollectAssignments(flattenPropertyContainer, Expression.Property(defaultContainer, QueryConstants.AggregationPropertyContainerNext1Property), next1Expression, prefix);
         }
 
         if (nestedExpression != null)
@@ -1865,6 +1979,51 @@ public abstract partial class QueryBinder
     }
 
     /// <summary>
+    /// Gets the CLR <see cref="PropertyInfo"/> that a property segment binds to, mapping the
+    /// segment's EDM name to the CLR property name. Returns null for a dynamic (open) property, which
+    /// the caller then reads from the dynamic property container.
+    /// </summary>
+    /// <param name="instanceType">The runtime CLR type of the value being accessed.</param>
+    /// <param name="propertyName">The property name from the URI segment (the EDM name).</param>
+    /// <param name="model">The Edm model.</param>
+    /// <returns>
+    /// The <see cref="PropertyInfo"/> to bind for a property declared in the model (resolved by its
+    /// CLR name), or null when the segment is an undeclared member of a type that is in the model
+    /// (whether open or not), so the caller resolves it from the dynamic container or treats it as
+    /// absent rather than binding a CLR member that is not part of the model.
+    /// </returns>
+    private static PropertyInfo GetDeclaredClrProperty(Type instanceType, string propertyName, IEdmModel model)
+    {
+        if (model.GetEdmType(instanceType) is IEdmStructuredType structuredType)
+        {
+            IEdmProperty edmProperty = structuredType.FindProperty(propertyName);
+            if (edmProperty != null)
+            {
+                // Declared in the model: bind by the CLR name, which can differ from the EDM name
+                // (e.g. a [DataMember(Name=...)] or builder .Name rename). Fall through to the dynamic
+                // container (null) rather than throwing if the CLR name cannot be resolved.
+                string clrPropertyName = model.GetClrPropertyName(edmProperty);
+                return clrPropertyName != null ? instanceType.GetProperty(clrPropertyName) : null;
+            }
+
+            // The name is not declared on this modeled type. Whether the type is open (a dynamic
+            // member) or not (a CLR member deliberately excluded from the model, e.g. via [NotMapped]
+            // or Ignore()), it must not bind to the CLR member. Return null so the caller resolves it
+            // from the dynamic container (open type) or treats it as absent, consistent with how a
+            // genuinely dynamic name on the same type is handled.
+            return null;
+        }
+
+        if (instanceType.IsDynamicTypeWrapper())
+        {
+            return null;
+        }
+
+        // A type that is not in the model: bind the CLR property directly by the segment name.
+        return instanceType.GetProperty(propertyName);
+    }
+
+    /// <summary>
     /// Apply null propagation for filter body.
     /// </summary>
     /// <param name="body">The body.</param>
@@ -1900,11 +2059,24 @@ public abstract partial class QueryBinder
     /// <returns>The LINQ <see cref="Expression"/> created.</returns>
     private Expression BindDynamicPropertyAccessExpression(SingleValueOpenPropertyAccessNode openNode, QueryBinderContext context)
     {
-        PropertyInfo prop = GetDynamicPropertyContainer(openNode, context);
+        Expression source;
+        if (context.ElementClrType.IsDynamicTypeWrapper())
+        {
+            // Bind the original path against the unwrapped instance so nested segments are preserved.
+            source = BindAccessExpression(
+                openNode.Source,
+                context,
+                UnwrapComputeWrapper(context.CurrentParameter));
+        }
+        else
+        {
+            source = Bind(openNode.Source, context);
+        }
 
-        Expression containerPropertyAccessExpression = BindPropertyAccessExpression(openNode.Source, prop, context);
+        PropertyInfo prop = GetDynamicPropertyContainer(source.Type, openNode.Kind, context.Model);
+        Expression containerPropertyAccessExpression = Expression.Property(source, prop);
 
-        return CreateDynamicPropertyAccessExpression(containerPropertyAccessExpression, openNode.Name, context);
+        return CreateDynamicPropertyAccessExpression(containerPropertyAccessExpression, openNode.Name, context, source);
     }
 
     /// <summary>
@@ -1913,11 +2085,13 @@ public abstract partial class QueryBinder
     /// <param name="containerPropertyAccessExpr">The container property access expression.</param>
     /// <param name="propertyName">The dynamic property name.</param>
     /// <param name="context">The query binder context.</param>
+    /// <param name="source">The optional source to guard before accessing its container.</param>
     /// <returns>The LINQ <see cref="Expression"/> created.</returns>
     private static Expression CreateDynamicPropertyAccessExpression(
         Expression containerPropertyAccessExpr,
         string propertyName,
-        QueryBinderContext context)
+        QueryBinderContext context,
+        Expression source = null)
     {
         // Get dynamic property value
         IndexExpression dictionaryIndexExpr = Expression.Property(
@@ -1935,6 +2109,11 @@ public abstract partial class QueryBinder
         {
             BinaryExpression dictionaryIsNotNullExpr = Expression.NotEqual(containerPropertyAccessExpr, NullConstant);
             BinaryExpression dictionaryIsNotNullAndContainsKeyExpr = Expression.AndAlso(dictionaryIsNotNullExpr, containsKeyExpression);
+            if (source != null && source != context.CurrentParameter && ExpressionBinderHelper.IsNullable(source.Type))
+            {
+                dictionaryIsNotNullAndContainsKeyExpr = Expression.AndAlso(Expression.NotEqual(source, Expression.Constant(null, source.Type)), dictionaryIsNotNullAndContainsKeyExpr);
+            }
+
             return Expression.Condition(
                 dictionaryIsNotNullAndContainsKeyExpr,
                 dictionaryIndexExpr,
@@ -1967,6 +2146,14 @@ public abstract partial class QueryBinder
         // Similarly, for %filter=DynamicProperty/Level1Property/Level2Property,
         // both Level1Property and Level2Property will be SingleValueOpenPropertyAccessNode but
         // can resolve into either declared or dynamic properties
+
+        if (context.ElementClrType.IsDynamicTypeWrapper()
+            && openNode.Name == QueryConstants.ComputeWrapperInstanceProperty
+            && openNode.Source is ResourceRangeVariableReferenceNode)
+        {
+            // Nested open-property paths can also expose Instance as the wrapper's synthetic root segment.
+            return UnwrapComputeWrapper(context.CurrentParameter);
+        }
 
         Expression sourceExpr = null;
 
@@ -2007,11 +2194,14 @@ public abstract partial class QueryBinder
 
         Expression getInstanceTypeExpr = Expression.Call(sourceExpr, "GetType", Type.EmptyTypes);
 
-        // Get declared property
+        // Get the declared property, but only when it is part of the EDM model. A CLR property
+        // that is not declared in the model is treated as a dynamic (open) property below.
         Expression getPropertyExpr = Expression.Call(
+            null,
+            GetDeclaredClrPropertyMethodInfo,
             getInstanceTypeExpr,
-            typeof(Type).GetMethod("GetProperty", new[] { typeof(string) }),
-            Expression.Constant(openNode.Name));
+            Expression.Constant(openNode.Name),
+            Expression.Constant(context.Model, typeof(IEdmModel)));
 
         // Get declared property value
         Expression getDeclaredPropertyValueExpr = Expression.Call(
@@ -2057,9 +2247,22 @@ public abstract partial class QueryBinder
     /// <returns>The LINQ <see cref="Expression"/> created.</returns>
     private Expression BindCollectionOpenPropertyAccessExpression(CollectionOpenPropertyAccessNode openCollectionNode, QueryBinderContext context)
     {
-        PropertyInfo containerProperty = GetDynamicPropertyContainer(openCollectionNode, context);
+        Expression source;
+        if (context.ElementClrType.IsDynamicTypeWrapper())
+        {
+            // Bind the original path against the unwrapped instance so nested segments are preserved.
+            source = BindAccessExpression(
+                openCollectionNode.Source,
+                context,
+                UnwrapComputeWrapper(context.CurrentParameter));
+        }
+        else
+        {
+            source = Bind(openCollectionNode.Source, context);
+        }
 
-        Expression containerPropertyAccessExpr = BindPropertyAccessExpression(openCollectionNode.Source, containerProperty, context);
+        PropertyInfo containerProperty = GetDynamicPropertyContainer(source.Type, openCollectionNode.Kind, context.Model);
+        Expression containerPropertyAccessExpr = Expression.Property(source, containerProperty);
 
         IndexExpression dynamicPropertyValueExpr = Expression.Property(containerPropertyAccessExpr,
             DictionaryStringObjectIndexerName, Expression.Constant(openCollectionNode.Name));
@@ -2162,11 +2365,14 @@ public abstract partial class QueryBinder
 
         Expression getInstanceTypeExpr = Expression.Call(sourceExpr, "GetType", Type.EmptyTypes);
 
-        // Get declared property
+        // Get the declared property, but only when it is part of the EDM model. A CLR property
+        // that is not declared in the model is treated as a dynamic (open) property below.
         Expression getPropertyExpr = Expression.Call(
+            null,
+            GetDeclaredClrPropertyMethodInfo,
             getInstanceTypeExpr,
-            typeof(Type).GetMethod("GetProperty", new[] { typeof(string) }),
-            Expression.Constant(openCollectionNode.Name));
+            Expression.Constant(openCollectionNode.Name),
+            Expression.Constant(context.Model, typeof(IEdmModel)));
 
         // Get declared property value
         Expression getDeclaredPropertyValueExpr = Expression.Call(

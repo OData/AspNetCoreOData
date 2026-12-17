@@ -17,32 +17,9 @@ namespace Microsoft.AspNetCore.OData.Query.Container;
 /// Represent properties used in groupby and aggregate clauses to make them accessible in further clauses/transformations
 /// </summary>
 /// <remarks>
-/// When we have $apply=groupby((Prop1,Prop2, Prop3))&amp;$orderby=Prop1, Prop2
-/// We will have following expression in .GroupBy
-/// $it => new AggregationPropertyContainer() {
-///     Name = "Prop1", 
-///     Value = $it.Prop1, // string
-///     Next = new AggregationPropertyContainer() {
-///         Name = "Prop2",
-///         Value = $it.Prop2, // int
-///         Next = new LastInChain() {
-///             Name = "Prop3",
-///             Value = $it.Prop3
-///         }
-///     }
-/// }
-/// when in $orderby (see AggregationBinder CollectProperties method)
-/// Prop1 could be referenced as $it => (string)$it.Value
-/// Prop2 could be referenced as $it => (int)$it.Next.Value
-/// Prop3 could be referenced as $it => (int)$it.Next.Next.Value
-/// Generic type for Value is used to avoid type casts for primitive types that are not supported in EF
-/// 
-/// Also we have 4 use cases and base type have all required properties to support no cast usage. 
-/// 1. Primitive property with Next
-/// 2. Primitive property without Next
-/// 3. Nested property with Next
-/// 4. Nested property without Next
-/// However, EF doesn't allow to set different properties for the same type in two places in an lambda-expression => using new type with just new name to workaround that issue
+/// Properties form a balanced Next/Next1 tree. Root/Next/Next1 traversal preserves reverse input order.
+/// Separate scalar and nested node types distinguish zero, one and two children because EF requires
+/// the same initialized members whenever a CLR type appears more than once in a projection.
 /// </remarks>
 internal class AggregationPropertyContainer : NamedProperty<object>, IAggregationPropertyContainer<GroupByWrapper, AggregationPropertyContainer>
 {
@@ -60,6 +37,8 @@ internal class AggregationPropertyContainer : NamedProperty<object>, IAggregatio
 
     public IAggregationPropertyContainer<GroupByWrapper, AggregationPropertyContainer> Next { get; set; }
 
+    public AggregationPropertyContainer Next1 { get; set; }
+
     public override void ToDictionaryCore(Dictionary<string, object> dictionary, IPropertyMapper propertyMapper,
         bool includeAutoSelected)
     {
@@ -67,6 +46,11 @@ internal class AggregationPropertyContainer : NamedProperty<object>, IAggregatio
         if (Next != null)
         {
             Next.ToDictionaryCore(dictionary, propertyMapper, includeAutoSelected);
+        }
+
+        if (Next1 != null)
+        {
+            Next1.ToDictionaryCore(dictionary, propertyMapper, includeAutoSelected);
         }
     }
 
@@ -93,26 +77,119 @@ internal class AggregationPropertyContainer : NamedProperty<object>, IAggregatio
     {
     }
 
+    private class PropertyWithBranches : AggregationPropertyContainer
+    {
+    }
+
+    private class NestedPropertyWithBranches : AggregationPropertyContainer
+    {
+    }
+
     public static Expression CreateNextNamedPropertyContainer(IList<NamedPropertyExpression> properties)
     {
-        Expression container = null;
+        return CreateNamedPropertyRange(properties, 0, properties.Count);
+    }
 
-        // build the linked list of properties.
-        for (int i = 0; i < properties.Count; i++)
+    internal static Expression CreatePropertyAccess(Expression container, int index, int count)
+    {
+        Contract.Assert(index >= 0 && index < count);
+        // Alias access must follow the same ranges used to construct the container.
+        int start = 0;
+        while (index != start + count - 1)
         {
-            container = CreateNextNamedPropertyCreationExpression(properties[i], container);
+            int nextCount = count / 2;
+            int next1Count = count - nextCount - 1;
+            if (index >= start + next1Count)
+            {
+                container = Expression.Property(container, QueryConstants.AggregationPropertyContainerNextProperty);
+                start += next1Count;
+                count = nextCount;
+            }
+            else
+            {
+                if (!typeof(AggregationPropertyContainer).IsAssignableFrom(container.Type))
+                {
+                    container = Expression.Convert(container, typeof(AggregationPropertyContainer));
+                }
+
+                container = Expression.Property(container, QueryConstants.AggregationPropertyContainerNext1Property);
+                count = next1Count;
+            }
         }
 
         return container;
     }
 
-    private static Expression CreateNextNamedPropertyCreationExpression(NamedPropertyExpression property, Expression next)
+    internal static IEnumerable<Expression> EnumeratePropertyAccesses(Expression container, int count)
+    {
+        Stack<KeyValuePair<Expression, int>> pending = null;
+        while (count != 0)
+        {
+            yield return container;
+
+            int nextCount = count / 2;
+            int next1Count = count - nextCount - 1;
+            if (next1Count != 0)
+            {
+                if (pending == null)
+                {
+                    pending = new Stack<KeyValuePair<Expression, int>>();
+                }
+
+                // Next owns the upper range; defer the lower Next1 range on the shared parent.
+                pending.Push(new KeyValuePair<Expression, int>(container, next1Count));
+            }
+
+            if (nextCount != 0)
+            {
+                container = Expression.Property(container, QueryConstants.AggregationPropertyContainerNextProperty);
+                count = nextCount;
+                continue;
+            }
+
+            if (pending == null || pending.Count == 0)
+            {
+                yield break;
+            }
+
+            KeyValuePair<Expression, int> branch = pending.Pop();
+            container = branch.Key;
+            if (!typeof(AggregationPropertyContainer).IsAssignableFrom(container.Type))
+            {
+                container = Expression.Convert(container, typeof(AggregationPropertyContainer));
+            }
+
+            container = Expression.Property(container, QueryConstants.AggregationPropertyContainerNext1Property);
+            count = branch.Value;
+        }
+    }
+
+    private static Expression CreateNamedPropertyRange(IList<NamedPropertyExpression> properties, int start, int count)
+    {
+        if (count == 0)
+        {
+            return null;
+        }
+
+        // Root/Next/Next1 must still enumerate properties in reverse input order.
+        int nextCount = count / 2;
+        int next1Count = count - nextCount - 1;
+        Expression next = CreateNamedPropertyRange(properties, start + next1Count, nextCount);
+        Expression next1 = CreateNamedPropertyRange(properties, start, next1Count);
+        return CreateNextNamedPropertyCreationExpression(properties[start + count - 1], next, next1);
+    }
+
+    private static Expression CreateNextNamedPropertyCreationExpression(NamedPropertyExpression property, Expression next, Expression next1)
     {
         Contract.Assert(property != null);
         Contract.Assert(property.Value != null);
 
         Type namedPropertyType = null;
-        if (next != null)
+        if (next1 != null)
+        {
+            namedPropertyType = property.Value.Type == typeof(GroupByWrapper) ? typeof(NestedPropertyWithBranches) : typeof(PropertyWithBranches);
+        }
+        else if (next != null)
         {
             if (property.Value.Type == typeof(GroupByWrapper))
             {
@@ -151,6 +228,11 @@ internal class AggregationPropertyContainer : NamedProperty<object>, IAggregatio
         if (next != null)
         {
             memberBindings.Add(Expression.Bind(namedPropertyType.GetProperty(QueryConstants.AggregationPropertyContainerNextProperty), next));
+        }
+
+        if (next1 != null)
+        {
+            memberBindings.Add(Expression.Bind(namedPropertyType.GetProperty(QueryConstants.AggregationPropertyContainerNext1Property), next1));
         }
 
         if (property.NullCheck != null)

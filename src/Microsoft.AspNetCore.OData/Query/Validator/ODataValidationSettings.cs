@@ -18,10 +18,13 @@ public class ODataValidationSettings
     private const int MinMaxSkip = 0;
     private const int MinMaxTop = 0;
     private const int MinMaxExpansionDepth = 0;
+    private const int MinMaxSelectExpandNodeCount = 0;
     private const int MinMaxNodeCount = 1;
     private const int MinMaxAnyAllExpressionDepth = 1;
     private const int MinMaxOrderByNodeCount = 1;
+    private const int MinMaxFunctionCallDepth = 1;
     internal const int DefaultMaxExpansionDepth = 2;
+    internal const int DefaultMaxSelectExpandNodeCount = 500;
 
     private AllowedArithmeticOperators _allowedArithmeticOperators = AllowedArithmeticOperators.All;
     private AllowedFunctions _allowedFunctions = AllowedFunctions.AllFunctions;
@@ -33,7 +36,9 @@ public class ODataValidationSettings
     private int _maxAnyAllExpressionDepth = 1;
     private int _maxNodeCount = 100;
     private int _maxExpansionDepth = DefaultMaxExpansionDepth;
+    private int? _maxSelectExpandNodeCount;
     private int _maxOrderByNodeCount = 5;
+    private int _maxFunctionCallDepth = ODataQuerySettings.DefaultMaxFunctionCallDepth;
 
     /// <summary>
     /// Gets or sets a list of allowed arithmetic operators including 'add', 'sub', 'mul', 'div', 'mod'.
@@ -148,6 +153,23 @@ public class ODataValidationSettings
     }
 
     /// <summary>
+    /// Gets or sets the maximum depth of function call expressions that can be present in the query.
+    /// </summary>
+    public int MaxFunctionCallDepth
+    {
+        get => _maxFunctionCallDepth;
+        set
+        {
+            if (value < MinMaxFunctionCallDepth)
+            {
+                throw Error.ArgumentMustBeGreaterThanOrEqualTo("value", value, MinMaxFunctionCallDepth);
+            }
+
+            _maxFunctionCallDepth = value;
+        }
+    }
+
+    /// <summary>
     /// Gets or sets the maximum depth of the Any or All elements nested inside the query.
     /// </summary>
     /// <remarks>
@@ -239,6 +261,31 @@ public class ODataValidationSettings
             }
 
             _maxExpansionDepth = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the maximum number of projection ($select and $expand) items allowed across the whole
+    /// projection tree of a single request, including items nested under an expanded navigation property and
+    /// items projected from a $compute alias.
+    /// </summary>
+    /// <remarks>
+    /// When <c>null</c> (the default), the effective limit is inherited from the global default configured through
+    /// <c>ODataOptions.SetMaxSelectExpandNodeCount</c> (500 unless changed). Set this property to a positive value to
+    /// override the global limit for a specific endpoint, or to 0 to disable the check; a request that exceeds the
+    /// effective bound is rejected before its projection is built.
+    /// </remarks>
+    public int? MaxSelectExpandNodeCount
+    {
+        get => _maxSelectExpandNodeCount;
+        set
+        {
+            if (value.HasValue && value.Value < MinMaxSelectExpandNodeCount)
+            {
+                throw Error.ArgumentMustBeGreaterThanOrEqualTo("value", value, MinMaxSelectExpandNodeCount);
+            }
+
+            _maxSelectExpandNodeCount = value;
         }
     }
 }

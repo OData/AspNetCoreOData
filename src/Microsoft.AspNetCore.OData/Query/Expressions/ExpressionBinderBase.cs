@@ -546,10 +546,20 @@ public abstract class ExpressionBinderBase
 
         Contract.Assert(arguments.Length == 2 && arguments[0].Type == typeof(string) && arguments[1].Type == typeof(string));
 
-        //add argument that must be ECMAScript compatible regex
+        // Add the ECMAScript-compatible regex option. When a match time span is configured, bind to the
+        // Regex.IsMatch overload that also accepts a TimeSpan so the evaluation is bounded; otherwise keep
+        // the existing overload so the default behavior is unchanged.
+        TimeSpan? matchTimeout = QuerySettings.MatchesPatternTimeout;
+        if (matchTimeout.HasValue)
+        {
+            arguments = new[] { arguments[0], arguments[1], Expression.Constant(RegexOptions.ECMAScript), Expression.Constant(matchTimeout.Value) };
+
+            return ExpressionBinderHelper.MakeFunctionCall(ClrCanonicalFunctions.MatchesPatternWithTimeout, QuerySettings, arguments);
+        }
+
         arguments = new[] { arguments[0], arguments[1], Expression.Constant(RegexOptions.ECMAScript) };
 
-        return ExpressionBinderHelper.MakeFunctionCall(ClrCanonicalFunctions.MatchesMattern, QuerySettings, arguments);
+        return ExpressionBinderHelper.MakeFunctionCall(ClrCanonicalFunctions.MatchesPattern, QuerySettings, arguments);
     }
 
     private Expression BindTrim(SingleValueFunctionCallNode node)
@@ -847,6 +857,7 @@ public abstract class ExpressionBinderBase
         string nameToAdd = null;
         Type resultType = null;
         MemberInitExpression nextExpression = null;
+        MemberInitExpression next1Expression = null;
         Expression nestedExpression = null;
         foreach (MemberAssignment expr in expression.Bindings.OfType<MemberAssignment>())
         {
@@ -854,6 +865,10 @@ public abstract class ExpressionBinderBase
             if (initExpr != null && expr.Member.Name == QueryConstants.AggregationPropertyContainerNextProperty)
             {
                 nextExpression = initExpr;
+            }
+            else if (initExpr != null && expr.Member.Name == QueryConstants.AggregationPropertyContainerNext1Property && typeof(AggregationPropertyContainer).IsAssignableFrom(expression.Type))
+            {
+                next1Expression = initExpr;
             }
             else if (expr.Member.Name == QueryConstants.AggregationPropertyContainerNameProperty)
             {
@@ -891,6 +906,12 @@ public abstract class ExpressionBinderBase
         if (nextExpression != null)
         {
             CollectAssignments(flattenPropertyContainer, Expression.Property(source, QueryConstants.AggregationPropertyContainerNextProperty), nextExpression, prefix);
+        }
+
+        if (next1Expression != null)
+        {
+            Expression defaultContainer = Expression.Convert(source, typeof(AggregationPropertyContainer));
+            CollectAssignments(flattenPropertyContainer, Expression.Property(defaultContainer, QueryConstants.AggregationPropertyContainerNext1Property), next1Expression, prefix);
         }
 
         if (nestedExpression != null)

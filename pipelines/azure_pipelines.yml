@@ -2,11 +2,26 @@ trigger:
   branches:
     include:
     - main
-    - dev-9.x
+    - release-8.x
+    - dev-10.x
 
 pr:
-  - main
-  - dev-9.x
+  autoCancel: false
+  branches:
+    include:
+    - main
+    - release-8.x
+    - dev-10.x
+
+schedules:
+- cron: "0 3 * * Sat"
+  displayName: Weekly rolling build
+  branches:
+    include:
+    - main
+    - release-8.x
+    - dev-10.x
+  always: true
 
 resources:
   repositories:
@@ -29,6 +44,10 @@ variables:
   value: $(Build.SourcesDirectory)\bin\$(BuildPlatform)\$(BuildConfiguration)
 - name: runCodesignValidationInjection
   value: false
+- group: OData-Shared
+- name: AZURE_ARTIFACTS_FEED 
+  value: $(ODataFeed)
+
 extends:
   template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
   parameters:
@@ -47,21 +66,17 @@ extends:
         steps:
         - checkout: self
           fetchTags: false
-        - task: NuGetToolInstaller@1
-          displayName: Use NuGet >=5.2.0
-          inputs:
-            versionSpec: '>=5.2.0'
-            checkLatest: true
+
+        - template: /pipelines/templates/ensure-nuget-config.yml@self
+
+        - task: NuGetAuthenticate@1
+          displayName: 'Authenticate to the feed'
+          
         - task: UseDotNet@2
           displayName: Use .NET Core sdk 8.x
           inputs:
             version: 8.x
             includePreviewVersions: true
-        - task: PowerShell@2
-          displayName: Validate OData Package Versions
-          inputs:
-            targetType: 'inline'
-            script: 'powershell.exe -executionpolicy remotesigned -File $(Build.SourcesDirectory)\tool\ValidateODataPackageVersions.ps1'
         - task: DotNetCoreCLI@2
           displayName: build Microsoft.AspNetCore.OData
           inputs:
@@ -108,7 +123,7 @@ extends:
         - task: CmdLine@2
           displayName: Install ReportGenerator tool for code coverage
           inputs:
-            script: dotnet tool install --global dotnet-reportgenerator-globaltool --version 4.5.8
+            script: dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.4.4
         - task: CmdLine@2
           displayName: Create code coverage report
           inputs:

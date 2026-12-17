@@ -16,6 +16,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.OData.Abstracts;
+using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.OData;
@@ -32,6 +33,37 @@ public static class ODataBatchReaderExtensions
 
     // do not inherit respond-async and continue-on-error (odata.continue-on-error in OData 4.0) from Prefer header
     private static readonly string[] nonInheritablePreferences = new string[] { "respond-async", "continue-on-error", "odata.continue-on-error" };
+
+    // Headers that must not be copied from the batch body onto the synthetic sub-request.
+    // The OData batch spec (§11.7) prohibits authentication and authorization headers in
+    // sub-requests.  Proxy and gateway headers that carry caller identity or origin signals
+    // are also excluded; the sub-request inherits these from the outer request instead.
+    //
+    // "Host" is included because CopyAbsoluteUrl already sets Request.Host from the validated
+    // sub-request URI, so a Host header in the batch body must not overwrite it.
+    private static readonly HashSet<string> blockedBatchSubRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host",
+        "Authorization",
+        "Cookie",
+        "Proxy-Authorization",
+        "Forwarded",
+        "X-Forwarded-For",
+        "X-Forwarded-Host",
+        "X-Forwarded-Proto",
+        "X-Forwarded-Scheme",
+        "X-Original-Host",
+        "X-Real-IP",
+        "X-ARR-ClientCert",
+        "X-ARR-LOG-ID",
+        "X-MS-Client-Principal",
+        "X-MS-Client-Principal-Id",
+        "X-MS-Client-Principal-Name",
+        "X-MS-Client-Principal-IdP",
+        "X-MS-API-ROLE",
+        "X-MS-REQ-AUTHENTICATED",
+        "X-MS-TOKEN-AAD-ID-TOKEN",
+    };
 
     /// <summary>
     /// Reads a ChangeSet request.
@@ -141,6 +173,38 @@ public static class ODataBatchReaderExtensions
         }
 
         request.Method = batchRequest.Method;
+
+        // Each sub-request URL must target the same service as the outer batch request.
+        // Sub-request URIs that specify a different scheme, host, or port are rejected.
+        string outerScheme = originalContext.Request.Scheme;
+        HostString outerHost = originalContext.Request.Host;
+        Uri outerBaseUri = new Uri($"{outerScheme}://{outerHost}/");
+        if (Uri.Compare(requestUri, outerBaseUri, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) != 0)
+        {
+            throw Error.InvalidOperation(
+                SRResources.BatchRequestUriAuthorityMismatch,
+                requestUri.AbsoluteUri,
+                $"{outerScheme}://{outerHost}");
+        }
+
+        // Each sub-request path must fall within the OData service root.  Absolute URLs targeting
+        // other paths and Content-ID references that resolve outside the service root via
+        // dot-segment traversal (e.g. $1/../../../other) are both rejected here.
+        string routePrefix = originalContext.ODataFeature()?.RoutePrefix;
+        PathString absolutePath = requestUri.AbsolutePath;
+        if (!absolutePath.IsPathWithinServiceRoot(routePrefix, originalContext.Request.PathBase))
+        {
+            string serviceRoot = BuildServiceRootPath(routePrefix, originalContext.Request.PathBase);
+            throw Error.InvalidOperation(
+                SRResources.BatchSubRequestPathNotUnderServiceRoot,
+                requestUri.AbsoluteUri,
+                $"{outerScheme}://{outerHost}{serviceRoot}");
+        }
+
+        // CreateHttpContext intentionally does not copy the original OData feature. Preserve the
+        // route prefix so the URI produced by later Content-ID resolution is validated against
+        // the same OData service root as the original sub-request.
+        context.ODataFeature().RoutePrefix = routePrefix;
         request.CopyAbsoluteUrl(requestUri);
 
         // Not using bufferContentStream. Unlike AspNet, AspNetCore cannot guarantee the disposal
@@ -159,10 +223,19 @@ public static class ODataBatchReaderExtensions
             }
         }
 
-        foreach (var header in batchRequest.Headers)
+        foreach (KeyValuePair<string, string> header in batchRequest.Headers)
         {
             string headerName = header.Key;
             string headerValue = header.Value;
+
+            // The OData batch spec requires sub-requests to omit authentication and authorization
+            // headers.  In addition, proxy/gateway headers that carry caller identity or origin
+            // signals are excluded so that the synthetic sub-request reflects the outer request's
+            // context rather than values supplied in the batch body.
+            if (IsBlockedBatchSubRequestHeader(headerName))
+            {
+                continue;
+            }
 
             if (headerName.Trim().ToUpperInvariant() == "PREFER")
             {
@@ -187,6 +260,33 @@ public static class ODataBatchReaderExtensions
         }
 
         return context;
+    }
+
+    private static bool IsBlockedBatchSubRequestHeader(string headerName)
+    {
+        if (blockedBatchSubRequestHeaders.Contains(headerName))
+        {
+            return true;
+        }
+
+        ReadOnlySpan<char> normalizedHeaderName = headerName.AsSpan().Trim();
+        if (normalizedHeaderName.StartsWith("X-MS-TOKEN-".AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (normalizedHeaderName.Length != headerName.Length)
+        {
+            foreach (string blockedHeader in blockedBatchSubRequestHeaders)
+            {
+                if (normalizedHeaderName.Equals(blockedHeader.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "<Pending>")]
@@ -405,4 +505,59 @@ public static class ODataBatchReaderExtensions
             yield return preferences.Substring(preferenceStartIndex).Trim();
         }
     }
+
+    /// <summary>
+    /// Determines whether a request path falls within the OData service root.
+    /// </summary>
+    /// <remarks>
+    /// <para>This path-prefix check prevents requests from escaping a configured route prefix or
+    /// application path base via a same-authority absolute URL or via dot-segment traversal in a
+    /// Content-ID reference ($1/../../../other), which the .NET Uri constructor normalises.
+    /// Endpoint routing separately ensures that the selected destination is an OData endpoint.</para>
+    /// <para>Only when both routePrefix and pathBase are absent (true host-root service) is every
+    /// path in scope. If the app is mounted under a PathBase (e.g. "/base"), sub-requests
+    /// must still fall under that base even when there is no OData route prefix.</para>
+    /// </remarks>
+    /// <param name="requestPath">The absolute path of the request.</param>
+    /// <param name="routePrefix">The OData route prefix.</param>
+    /// <param name="pathBase">The application path base.</param>
+    /// <returns><see langword="true"/> if the request path is within the service root; otherwise, <see langword="false"/>.</returns>
+    internal static bool IsPathWithinServiceRoot(this PathString requestPath, string routePrefix, PathString pathBase)
+    {
+        if (string.IsNullOrEmpty(routePrefix) && !pathBase.HasValue)
+        {
+            return true;
+        }
+
+        string serviceRoot = BuildServiceRootPath(routePrefix, pathBase);
+
+        // The request path must equal the service root exactly OR begin with the service root
+        // followed by '/' (a child resource).  The trailing-slash requirement prevents a prefix
+        // like '/odata' from accidentally matching '/odata-admin'.
+        return string.Equals(requestPath.Value, serviceRoot, StringComparison.OrdinalIgnoreCase)
+            || requestPath.Value.StartsWith(serviceRoot + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string GetRoutePrefix(this PathString path)
+    {
+        int endIndex = path.Value.Length - 1;
+        while (endIndex > 0 && path.Value[endIndex] == '/')
+        {
+            endIndex--;
+        }
+
+        int lastSeparatorIndex = path.Value.LastIndexOf('/', endIndex);
+        return lastSeparatorIndex <= 0 ? string.Empty : path.Value.Substring(1, lastSeparatorIndex - 1);
+    }
+
+    // Builds the expected path prefix for the OData service root, combining the ASP.NET Core
+    // path base (for apps mounted under a sub-path) with the OData route prefix.
+    private static string BuildServiceRootPath(string routePrefix, PathString pathBase)
+    {
+        string basePart = pathBase.HasValue ? pathBase.Value.TrimEnd('/') : string.Empty;
+        return string.IsNullOrEmpty(routePrefix)
+            ? (string.IsNullOrEmpty(basePart) ? "/" : basePart)
+            : (basePart + "/" + routePrefix);
+    }
+
 }

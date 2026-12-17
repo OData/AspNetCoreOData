@@ -943,7 +943,7 @@ namespace Microsoft.AspNetCore.OData {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to The Any/All nesting limit of &apos;{0}&apos; has been exceeded. &apos;{1}&apos; can be configured on ODataQuerySettings or EnableQueryAttribute..
+        ///   Looks up a localized string similar to The Any/All nesting limit of &apos;{0}&apos; has been exceeded. &apos;{1}&apos; can be configured on ODataValidationSettings or EnableQueryAttribute..
         /// </summary>
         internal static string MaxAnyAllExpressionLimitExceeded {
             get {
@@ -961,6 +961,15 @@ namespace Microsoft.AspNetCore.OData {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The function call depth limit of &apos;{0}&apos; has been exceeded. &apos;{1}&apos; can be configured on ODataValidationSettings, ODataQuerySettings or EnableQueryAttribute..
+        /// </summary>
+        internal static string MaxFunctionCallDepthExceeded {
+            get {
+                return ResourceManager.GetString("MaxFunctionCallDepthExceeded", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to The node count limit of &apos;{0}&apos; has been exceeded. To increase the limit, set the &apos;{1}&apos; property on EnableQueryAttribute or ODataValidationSettings..
         /// </summary>
         internal static string MaxNodeLimitExceeded {
@@ -969,6 +978,24 @@ namespace Microsoft.AspNetCore.OData {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to The maximum number of bytes allowed to be read from the stream has been exceeded. After the last read operation, a total of {0} bytes has been read from the stream; however a maximum of {1} bytes is allowed..
+        /// </summary>
+        internal static string MaxReceivedMessageSizeExceeded {
+            get {
+                return ResourceManager.GetString("MaxReceivedMessageSizeExceeded", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The number of $select and $expand items in the request exceeds the maximum number allowed of &apos;{0}&apos;. To increase the limit, set the &apos;{1}&apos; property on EnableQueryAttribute or ODataValidationSettings..
+        /// </summary>
+        internal static string MaxSelectExpandNodeCountExceeded {
+            get {
+                return ResourceManager.GetString("MaxSelectExpandNodeCountExceeded", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to Cannot find the services container for the non-OData route. This can occur when using OData components on the non-OData route and is usually a configuration issue. Call EnableDependencyInjection() to enable OData components on non-OData routes. This may also occur when a request was mistakenly handled by the ASP.NET Core routing layer instead of the OData routing layer, for instance the URL does not include the OData route prefix configured via a call to MapODataServiceRoute()..
         /// </summary>
@@ -1393,6 +1420,15 @@ namespace Microsoft.AspNetCore.OData {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The parameter alias expansion count exceeds the maximum allowed value of &apos;{0}&apos;..
+        /// </summary>
+        internal static string ParameterAliasExpansionLimitExceeded {
+            get {
+                return ResourceManager.GetString("ParameterAliasExpansionLimitExceeded", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Parameter template &apos;{0}&apos; in segment &apos;{1}&apos; does not start with &apos;{{&apos; or ends with &apos;}}&apos;..
         /// </summary>
         internal static string ParameterTemplateMustBeInCurlyBraces {
@@ -1762,15 +1798,6 @@ namespace Microsoft.AspNetCore.OData {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Current single value function call depth &apos;{0}&apos; exceeded the maximum allowed depth of &apos;{1}&apos;..
-        /// </summary>
-        internal static string SingleValueFunctionCallTooDeep {
-            get {
-                return ResourceManager.GetString("SingleValueFunctionCallTooDeep", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to SkipToken doesn&apos;t support $orderby expression kind &apos;{0}&apos;. Only support property or simple property path with $orderby when SkipToken enabled..
         /// </summary>
         internal static string SkipTokenNotSupportedOrderByExpression {
@@ -2021,13 +2048,22 @@ namespace Microsoft.AspNetCore.OData {
                 return ResourceManager.GetString("WriteToResponseAsyncMustHaveRequest", resourceCulture);
             }
         }
-        
+
         /// <summary>
-        ///   Looks up a localized string similar to The maximum number of bytes allowed to be read from the stream has been exceeded. After the last read operation, a total of {0} bytes has been read from the stream; however a maximum of {1} bytes is allowed..
+        ///   Looks up a localized string similar to The batch sub-request URI '{0}' has a different authority (scheme, host, or port) than the outer batch request '{1}'. Batch sub-requests must target the same service as the outer batch request.
         /// </summary>
-        internal static string MaxReceivedMessageSizeExceeded {
+        internal static string BatchRequestUriAuthorityMismatch {
             get {
-                return ResourceManager.GetString("MaxReceivedMessageSizeExceeded", resourceCulture);
+                return ResourceManager.GetString("BatchRequestUriAuthorityMismatch", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The batch sub-request URI '{0}' targets a path that is not within the OData service root '{1}'. Batch sub-requests must address resources within the OData service.
+        /// </summary>
+        internal static string BatchSubRequestPathNotUnderServiceRoot {
+            get {
+                return ResourceManager.GetString("BatchSubRequestPathNotUnderServiceRoot", resourceCulture);
             }
         }
     }

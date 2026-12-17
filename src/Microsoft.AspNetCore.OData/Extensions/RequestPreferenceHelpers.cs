@@ -48,16 +48,16 @@ internal static class RequestPreferenceHelpers
         if (headers.TryGetValue(PreferHeaderName, out preferences))
         {
             pageSize = GetMaxPageSize(preferences, MaxPageSize);
-            if (pageSize >= 0)
+            if (pageSize < 0)
             {
-                return true;
+                // maxpagesize supersedes odata.maxpagesize, so only fall back to odata.maxpagesize
+                // when no maxpagesize preference was supplied.
+                pageSize = GetMaxPageSize(preferences, ODataMaxPageSize);
             }
-            //maxpagesize supersedes odata.maxpagesize
-            pageSize = GetMaxPageSize(preferences, ODataMaxPageSize);
-            if (pageSize >= 0)
-            {
-                return true;
-            }
+
+            // Preferred max page size is only honored when it is a positive integer.
+            // A value of 0 (or any non-positive value) is not a meaningful page size; ignore it
+            return pageSize > 0;
         }
 
         return false;
@@ -74,16 +74,23 @@ internal static class RequestPreferenceHelpers
         else
         {
             int index = maxPageSize.IndexOf(preferenceHeaderName, StringComparison.OrdinalIgnoreCase) + preferenceHeaderName.Length;
-            String value = String.Empty;
-            if (maxPageSize[index++] == '=')
+            int start = index;
+            int length = 0;
+            // A bare token (e.g. "Prefer: maxpagesize" with no "=value"), should not throw
+            if (index < maxPageSize.Length && maxPageSize[index++] == '=')
             {
+                start = index;
                 while (index < maxPageSize.Length && Char.IsDigit(maxPageSize[index]))
                 {
-                    value += maxPageSize[index++];
+                    index++;
                 }
+
+                length = index - start;
             }
+
             int pageSize = -1;
-            if (Int32.TryParse(value, out pageSize))
+            // Preserve the existing digit boundary and culture-sensitive parsing, including custom signs.
+            if (Int32.TryParse(maxPageSize.AsSpan(start, length), out pageSize))
             {
                 return pageSize;
             }

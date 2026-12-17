@@ -41,6 +41,12 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
             throw Error.ArgumentNull(nameof(validationSettings));
         }
 
+        // Resolve the effective projection item limit: the endpoint (ODataValidationSettings) value overrides the
+        // global DefaultQueryConfigurations value, which overrides the built-in default. A non-positive value disables the check.
+        int maxSelectExpandNodeCount = validationSettings.MaxSelectExpandNodeCount
+            ?? selectExpandQueryOption.Context?.DefaultQueryConfigurations?.MaxSelectExpandNodeCount
+            ?? ODataValidationSettings.DefaultMaxSelectExpandNodeCount;
+
         SelectExpandValidatorContext validatorContext = new SelectExpandValidatorContext
         {
             SelectExpand = selectExpandQueryOption,
@@ -50,6 +56,10 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
             StructuredType = selectExpandQueryOption.Context.TargetStructuredType,
             CurrentDepth = 0
         };
+
+        // A single counter is shared across every level of the projection tree (SelectExpandValidatorContext.Clone
+        // copies it by reference) so the whole $select/$expand tree is counted once. A non-positive limit disables the check.
+        validatorContext.InitializeSelectExpandNodeCount(maxSelectExpandNodeCount);
 
         ValidateSelectExpand(selectExpandQueryOption.SelectExpandClause, validatorContext);
 
@@ -86,37 +96,69 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
 
         foreach (SelectItem selectItem in selectExpandClause.SelectedItems)
         {
+            // $levels repeats this $expand node and its subtree once per level, so count and validate it through
+            // a context weighted by that level count. Sibling items keep the unweighted context.
+            long levels = GetProjectionLevels(selectItem, validatorContext);
+            SelectExpandValidatorContext itemContext = validatorContext.WithProjectionWeightForLevels(levels);
+
+            itemContext.IncrementSelectExpandNodeCount();
+
             if (selectItem is ExpandedNavigationSelectItem expandedSelectItem)
             {
                 // $expand=Nav
-                ValidateExpandedNavigationSelectItem(expandedSelectItem, validatorContext);
+                ValidateExpandedNavigationSelectItem(expandedSelectItem, itemContext);
             }
             else if (selectItem is ExpandedCountSelectItem expandedCountSelectItem)
             {
                 // $expand=Nav/$count
-                ValidateExpandedCountSelectItem(expandedCountSelectItem, validatorContext);
+                ValidateExpandedCountSelectItem(expandedCountSelectItem, itemContext);
             }
             else if (selectItem is PathSelectItem pathSelectItem)
             {
                 // $select=Prop
-                ValidatePathSelectItem(pathSelectItem, validatorContext);
+                ValidatePathSelectItem(pathSelectItem, itemContext);
             }
             else if (selectItem is WildcardSelectItem wildCardSelectItem)
             {
                 // $select=*
-                ValidateWildcardSelectItem(wildCardSelectItem, validatorContext);
+                ValidateWildcardSelectItem(wildCardSelectItem, itemContext);
             }
             else if (selectItem is NamespaceQualifiedWildcardSelectItem namespaceQualifiedWildcardSelectItem)
             {
                 // $select=NS.*
-                ValidateNamespaceQualifiedWildcardSelectItem(namespaceQualifiedWildcardSelectItem, validatorContext);
+                ValidateNamespaceQualifiedWildcardSelectItem(namespaceQualifiedWildcardSelectItem, itemContext);
             }
             else if (selectItem is ExpandedReferenceSelectItem referSelectItem) // Let ExpandedReferenceSelectItem be the last one.
             {
                 // $expand=Nav/$ref
-                ValidateExpandedReferenceSelectItem(referSelectItem, validatorContext);
+                ValidateExpandedReferenceSelectItem(referSelectItem, itemContext);
             }
         }
+    }
+
+    /// <summary>
+    /// Returns the number of times $levels repeats this item (1 when it is not a $levels $expand). Only $expand is levels-expanded.
+    /// $levels=max resolves to MaxExpansionDepth, and counted levels are capped at MaxExpansionDepth because the depth validator already rejects anything deeper.
+    /// </summary>
+    /// <param name="selectItem">The select item to evaluate.</param>
+    /// <param name="validatorContext">The validator context.</param>
+    /// <returns>The number of times $levels repeats this item.</returns>
+    private static long GetProjectionLevels(SelectItem selectItem, SelectExpandValidatorContext validatorContext)
+    {
+        if (selectItem is ExpandedNavigationSelectItem expandItem && expandItem.LevelsOption != null)
+        {
+            int maxExpansionDepth = validatorContext.ValidationSettings.MaxExpansionDepth;
+            long levels = expandItem.LevelsOption.IsMaxLevel ? maxExpansionDepth : expandItem.LevelsOption.Level;
+
+            if (maxExpansionDepth > 0 && levels > maxExpansionDepth)
+            {
+                levels = maxExpansionDepth;
+            }
+
+            return levels > 1 ? levels : 1;
+        }
+
+        return 1;
     }
 
     /// <summary>
@@ -228,7 +270,7 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateExpandedCountSelectItem(ExpandedCountSelectItem expandCountItem, SelectExpandValidatorContext validatorContext)
     {
-        // So far, No default validation logic here.
+        ValidateExpandedReferenceOptions(expandCountItem, validatorContext);
     }
 
     /// <summary>
@@ -238,7 +280,106 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateExpandedReferenceSelectItem(ExpandedReferenceSelectItem expandReferItem, SelectExpandValidatorContext validatorContext)
     {
-        // So far, No default validation logic here.
+        if (expandReferItem == null)
+        {
+            return;
+        }
+
+        ValidateExpandedReferenceOptions(expandReferItem, validatorContext);
+    }
+
+    private void ValidateExpandedReferenceOptions(ExpandedReferenceSelectItem expandReferItem, SelectExpandValidatorContext validatorContext)
+    {
+        if (expandReferItem == null)
+        {
+            return;
+        }
+
+        ValidateExpandedExpressionDepth(expandReferItem, validatorContext);
+        SelectExpandValidatorContext referenceContext = validatorContext.Clone();
+        if (expandReferItem.PathToNavigationProperty.LastSegment is NavigationPropertySegment navigationSegment)
+        {
+            referenceContext.Property = navigationSegment.NavigationProperty;
+            referenceContext.StructuredType = navigationSegment.NavigationProperty.ToEntityType();
+            if (expandReferItem is ExpandedCountSelectItem)
+            {
+                ValidateExpandedCountability(navigationSegment.NavigationProperty, referenceContext);
+            }
+            ValidateExpandedNavigationProperty(navigationSegment.NavigationProperty, validatorContext);
+        }
+
+        if (expandReferItem.FilterOption == null &&
+            expandReferItem.OrderByOption == null &&
+            expandReferItem.ComputeOption == null &&
+            expandReferItem.ApplyOption == null)
+        {
+            return;
+        }
+
+        ODataQueryContext queryContext = CreateNestedQueryContext(referenceContext);
+        QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+            expandReferItem.FilterOption?.Expression, queryContext, checkFilterable: true, checkSelectable: false);
+
+        for (OrderByClause orderBy = expandReferItem.OrderByOption; orderBy != null; orderBy = orderBy.ThenBy)
+        {
+            QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+                orderBy.Expression, queryContext, checkFilterable: false, checkSelectable: false, checkSortable: true);
+        }
+
+        ValidateComputePropertyRestrictions(expandReferItem.ComputeOption, queryContext);
+        ValidateNestedApply(expandReferItem.ApplyOption, referenceContext);
+    }
+
+    private static void ValidateExpandedExpressionDepth(ExpandedReferenceSelectItem expandItem, SelectExpandValidatorContext validatorContext)
+    {
+        if (expandItem != null)
+        {
+            // $ref and $count use their own validation methods, so check their expression options here.
+            QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.FilterOption?.Expression, validatorContext.ValidationSettings);
+            QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.OrderByOption, validatorContext.ValidationSettings);
+            QueryValidatorHelpers.ValidateAnyAllExpressionDepth(expandItem.ComputeOption, validatorContext.ValidationSettings);
+        }
+    }
+
+    private void ValidateExpandedNavigationProperty(
+        IEdmNavigationProperty property,
+        SelectExpandValidatorContext validatorContext)
+    {
+        IEdmModel edmModel = validatorContext.Context.Model;
+        if (EdmHelpers.IsNotExpandable(property, edmModel))
+        {
+            throw new ODataException(Error.Format(SRResources.NotExpandablePropertyUsedInExpand, property.Name));
+        }
+
+        ExpandConfiguration expandConfiguration;
+        if (!EdmHelpers.IsExpandable(
+            property.Name,
+            validatorContext.Property,
+            validatorContext.StructuredType,
+            edmModel,
+            out expandConfiguration) &&
+            (!validatorContext.Context.DefaultQueryConfigurations.EnableExpand ||
+             (expandConfiguration != null &&
+              expandConfiguration.ExpandType == SelectExpandType.Disabled)))
+        {
+            throw new ODataException(Error.Format(SRResources.NotExpandablePropertyUsedInExpand, property.Name));
+        }
+    }
+
+    private static void ValidateExpandedCountability(
+        IEdmNavigationProperty property,
+        SelectExpandValidatorContext validatorContext)
+    {
+        if (EdmHelpers.IsNotCountable(
+            property,
+            property.ToEntityType(),
+            validatorContext.Context.Model,
+            enableCount: true))
+        {
+            throw new ODataException(Error.Format(
+                SRResources.NotCountablePropertyUsedForCount,
+                property.Name));
+        }
     }
 
     /// <summary>
@@ -397,6 +538,8 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     {
         if (orderByClause != null)
         {
+            // Include ThenBy entries in the depth check before applying the existing model checks.
+            QueryValidatorHelpers.ValidateAnyAllExpressionDepth(orderByClause, validatorContext.ValidationSettings);
             // TODO: OrderByModelLimitationsValidator is used already. but we should use IOrderbyQueryValidator to validate.
             // Should change it later.
             OrderByModelLimitationsValidator orderByQueryValidator =
@@ -521,7 +664,39 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateNestedCompute(ComputeClause computeClause, SelectExpandValidatorContext validatorContext)
     {
-        // Add logics here to verify nested $compute. So far, No default validation logic here.
+        if (computeClause == null)
+        {
+            return;
+        }
+
+        // Nested compute must check lambda depth even though it does not use the top-level compute validator.
+        QueryValidatorHelpers.ValidateAnyAllExpressionDepth(computeClause, validatorContext.ValidationSettings);
+        ValidateComputePropertyRestrictions(computeClause, CreateNestedQueryContext(validatorContext));
+    }
+
+    private static void ValidateComputePropertyRestrictions(ComputeClause computeClause, ODataQueryContext queryContext)
+    {
+        if (computeClause == null)
+        {
+            return;
+        }
+
+        foreach (ComputeExpression computeExpression in computeClause.ComputedItems)
+        {
+            QueryNodeRestrictionValidator.ValidatePropertyRestrictions(computeExpression.Expression, queryContext);
+        }
+    }
+
+    private static ODataQueryContext CreateNestedQueryContext(SelectExpandValidatorContext validatorContext)
+    {
+        return new ODataQueryContext
+        {
+            Request = validatorContext.Context.Request,
+            RequestContainer = validatorContext.Context.RequestContainer,
+            Model = validatorContext.Context.Model,
+            TargetProperty = validatorContext.Property,
+            TargetStructuredType = validatorContext.StructuredType
+        };
     }
 
     /// <summary>
@@ -531,7 +706,16 @@ public class SelectExpandQueryValidator : ISelectExpandQueryValidator
     /// <param name="validatorContext">The validator context.</param>
     protected virtual void ValidateNestedApply(ApplyClause applyClause, SelectExpandValidatorContext validatorContext)
     {
-        // Add logics here to verify nested $apply. So far, No default validation logic here.
+        if (applyClause == null)
+        {
+            return;
+        }
+
+        ODataQueryContext queryContext = CreateNestedQueryContext(validatorContext);
+        QueryNodeRestrictionValidator.ValidatePropertyRestrictions(
+            applyClause,
+            queryContext,
+            validatorContext.ValidationSettings);
     }
 
     private static void ValidateDepth(SelectExpandClause selectExpand, int maxDepth)

@@ -10,6 +10,11 @@ public sealed class Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions
 	[
 	ExtensionAttribute(),
 	]
+	public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseODataMessageSizeLimit (Microsoft.AspNetCore.Builder.IApplicationBuilder app)
+
+	[
+	ExtensionAttribute(),
+	]
 	public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseODataMiniBatching (Microsoft.AspNetCore.Builder.IApplicationBuilder app, string routePattern, Microsoft.OData.Edm.IEdmModel model)
 
 	[
@@ -208,8 +213,10 @@ public class Microsoft.AspNetCore.OData.ODataMiniOptions {
 	bool EnableCaseInsensitive  { public get; }
 	bool EnableContinueOnErrorHeader  { public get; }
 	bool EnableNoDollarQueryOptions  { public get; }
+	bool EnableQueryValidationErrorLogging  { public get; }
 	long MaxReceivedMessageSize  { public get; }
 	Microsoft.AspNetCore.OData.Query.DefaultQueryConfigurations QueryConfigurations  { public get; }
+	Microsoft.Extensions.Logging.LogLevel QueryValidationErrorLogLevel  { public get; }
 	System.TimeZoneInfo TimeZone  { public get; }
 	Microsoft.OData.ODataVersion Version  { public get; }
 
@@ -222,8 +229,11 @@ public class Microsoft.AspNetCore.OData.ODataMiniOptions {
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetCaseInsensitive (bool enableCaseInsensitive)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetContinueOnErrorHeader (bool enableContinueOnErrorHeader)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetMaxReceivedMessageSize (long maxReceivedMessageSize)
+	public Microsoft.AspNetCore.OData.ODataMiniOptions SetMaxSelectExpandNodeCount (int maxSelectExpandNodeCount)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetMaxTop (System.Nullable`1[[System.Int32]] maxTopValue)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetNoDollarQueryOptions (bool enableNoDollarQueryOptions)
+	public Microsoft.AspNetCore.OData.ODataMiniOptions SetQueryValidationErrorLogging (bool enableQueryValidationErrorLogging)
+	public Microsoft.AspNetCore.OData.ODataMiniOptions SetQueryValidationErrorLogLevel (Microsoft.Extensions.Logging.LogLevel logLevel)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetTimeZoneInfo (System.TimeZoneInfo tzi)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SetVersion (Microsoft.OData.ODataVersion version)
 	public Microsoft.AspNetCore.OData.ODataMiniOptions SkipToken ()
@@ -242,6 +252,7 @@ public class Microsoft.AspNetCore.OData.ODataOptions {
 	bool EnableAttributeRouting  { public get; public set; }
 	bool EnableContinueOnErrorHeader  { public get; public set; }
 	bool EnableNoDollarQueryOptions  { public get; public set; }
+	bool EnableQueryValidationErrorLogging  { public get; public set; }
 	long MaxReceivedMessageSize  { public get; public set; }
 	Microsoft.AspNetCore.OData.Query.DefaultQueryConfigurations QueryConfigurations  { public get; }
 	[
@@ -249,6 +260,7 @@ public class Microsoft.AspNetCore.OData.ODataOptions {
 	]
 	Microsoft.OData.ModelBuilder.Config.DefaultQuerySettings QuerySettings  { public get; }
 
+	Microsoft.Extensions.Logging.LogLevel QueryValidationErrorLogLevel  { public get; public set; }
 	[
 	TupleElementNamesAttribute(),
 	]
@@ -271,6 +283,7 @@ public class Microsoft.AspNetCore.OData.ODataOptions {
 	public System.IServiceProvider GetRouteServices (string routePrefix)
 	public Microsoft.AspNetCore.OData.ODataOptions OrderBy ()
 	public Microsoft.AspNetCore.OData.ODataOptions Select ()
+	public Microsoft.AspNetCore.OData.ODataOptions SetMaxSelectExpandNodeCount (int maxSelectExpandNodeCount)
 	public Microsoft.AspNetCore.OData.ODataOptions SetMaxTop (System.Nullable`1[[System.Int32]] maxTopValue)
 	public Microsoft.AspNetCore.OData.ODataOptions SkipToken ()
 }
@@ -641,9 +654,12 @@ public abstract class Microsoft.AspNetCore.OData.Deltas.Delta : System.Dynamic.D
 	Microsoft.AspNetCore.OData.Deltas.DeltaItemKind Kind  { public abstract get; }
 
 	public abstract void Clear ()
+	internal virtual bool CollectNonReusableDeltas (System.Collections.Generic.HashSet`1[[Microsoft.AspNetCore.OData.Deltas.Delta]]& nonReusableDeltas)
 	public abstract System.Collections.Generic.IEnumerable`1[[System.String]] GetChangedPropertyNames ()
 	public abstract System.Collections.Generic.IDictionary`2[[System.String],[System.Object]] GetDeltaNestedNavigationProperties ()
 	public abstract System.Collections.Generic.IEnumerable`1[[System.String]] GetUnchangedPropertyNames ()
+	internal virtual bool IsCurrentInstance (object instance)
+	internal virtual bool TryCopyChangedValues (object original, Microsoft.AspNetCore.OData.Deltas.Delta classificationRoot, System.Nullable`1[[System.Boolean]]& classificationComplete, System.Collections.Generic.HashSet`1[[Microsoft.AspNetCore.OData.Deltas.Delta]]& nonReusableDeltas, out System.Object& result)
 	public virtual bool TryGetMember (System.Dynamic.GetMemberBinder binder, out System.Object& result)
 	public abstract bool TryGetPropertyType (string name, out System.Type& type)
 	public abstract bool TryGetPropertyValue (string name, out System.Object& value)
@@ -673,14 +689,17 @@ public class Microsoft.AspNetCore.OData.Deltas.Delta`1 : Microsoft.AspNetCore.OD
 	public static ValueTask`1 BindAsync (Microsoft.AspNetCore.Http.HttpContext context, System.Reflection.ParameterInfo parameter)
 
 	public virtual void Clear ()
+	internal virtual bool CollectNonReusableDeltas (System.Collections.Generic.HashSet`1[[Microsoft.AspNetCore.OData.Deltas.Delta]]& nonReusableDeltas)
 	public void CopyChangedValues (T original)
 	public void CopyUnchangedValues (T original)
 	public virtual System.Collections.Generic.IEnumerable`1[[System.String]] GetChangedPropertyNames ()
 	public virtual System.Collections.Generic.IDictionary`2[[System.String],[System.Object]] GetDeltaNestedNavigationProperties ()
 	public T GetInstance ()
 	public virtual System.Collections.Generic.IEnumerable`1[[System.String]] GetUnchangedPropertyNames ()
+	internal virtual bool IsCurrentInstance (object instance)
 	public T Patch (T original)
 	public void Put (T original)
+	internal virtual bool TryCopyChangedValues (object original, Microsoft.AspNetCore.OData.Deltas.Delta classificationRoot, System.Nullable`1[[System.Boolean]]& classificationComplete, System.Collections.Generic.HashSet`1[[Microsoft.AspNetCore.OData.Deltas.Delta]]& nonReusableDeltas, out System.Object& result)
 	public virtual bool TryGetPropertyType (string name, out System.Type& type)
 	public virtual bool TryGetPropertyValue (string name, out System.Object& value)
 	public virtual bool TrySetPropertyValue (string name, object value)
@@ -1440,8 +1459,10 @@ public class Microsoft.AspNetCore.OData.Query.ApplyQueryOption {
 	Microsoft.AspNetCore.OData.Query.ODataQueryContext Context  { public get; }
 	string RawValue  { public get; }
 	System.Type ResultClrType  { public get; }
+	Microsoft.AspNetCore.OData.Query.Validator.IApplyQueryValidator Validator  { public get; public set; }
 
 	public System.Linq.IQueryable ApplyTo (System.Linq.IQueryable query, Microsoft.AspNetCore.OData.Query.ODataQuerySettings querySettings)
+	public void Validate (Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings validationSettings)
 }
 
 public class Microsoft.AspNetCore.OData.Query.ComputeQueryOption {
@@ -1480,6 +1501,8 @@ public class Microsoft.AspNetCore.OData.Query.DefaultODataQueryRequestParser : I
 
 public class Microsoft.AspNetCore.OData.Query.DefaultQueryConfigurations : Microsoft.OData.ModelBuilder.Config.DefaultQuerySettings {
 	public DefaultQueryConfigurations ()
+
+	int MaxSelectExpandNodeCount  { public get; public set; }
 }
 
 public class Microsoft.AspNetCore.OData.Query.DefaultSkipTokenHandler : Microsoft.AspNetCore.OData.Query.SkipTokenHandler {
@@ -1503,13 +1526,18 @@ public class Microsoft.AspNetCore.OData.Query.EnableQueryAttribute : Microsoft.A
 	Microsoft.AspNetCore.OData.Query.AllowedQueryOptions AllowedQueryOptions  { public get; public set; }
 	bool EnableConstantParameterization  { public get; public set; }
 	bool EnableCorrelatedSubqueryBuffering  { public get; public set; }
+	bool EnableQueryValidationErrorLogging  { public get; public set; }
 	bool EnsureStableOrdering  { public get; public set; }
 	Microsoft.AspNetCore.OData.Query.HandleNullPropagationOption HandleNullPropagation  { public get; public set; }
 	bool HandleReferenceNavigationPropertyExpandFilter  { public get; public set; }
+	System.Nullable`1[[System.TimeSpan]] MatchesPatternTimeout  { public get; public set; }
+	int MatchesPatternTimeoutMilliseconds  { public get; public set; }
 	int MaxAnyAllExpressionDepth  { public get; public set; }
 	int MaxExpansionDepth  { public get; public set; }
+	int MaxFunctionCallDepth  { public get; public set; }
 	int MaxNodeCount  { public get; public set; }
 	int MaxOrderByNodeCount  { public get; public set; }
+	int MaxSelectExpandNodeCount  { public get; public set; }
 	int MaxSkip  { public get; public set; }
 	int MaxTop  { public get; public set; }
 	int PageSize  { public get; public set; }
@@ -1684,6 +1712,7 @@ public class Microsoft.AspNetCore.OData.Query.ODataQuerySettings {
 	bool HandleReferenceNavigationPropertyExpandFilter  { public get; public set; }
 	Microsoft.AspNetCore.OData.Query.AllowedQueryOptions IgnoredNestedQueryOptions  { public get; public set; }
 	Microsoft.AspNetCore.OData.Query.AllowedQueryOptions IgnoredQueryOptions  { public get; public set; }
+	System.Nullable`1[[System.TimeSpan]] MatchesPatternTimeout  { public get; public set; }
 	int MaxFunctionCallDepth  { public get; public set; }
 	System.Nullable`1[[System.Int32]] PageSize  { public get; public set; }
 	System.TimeZoneInfo TimeZone  { public get; public set; }
@@ -3269,6 +3298,10 @@ public class Microsoft.AspNetCore.OData.Query.Expressions.SelectExpandBinder : M
 	public virtual System.Linq.Expressions.Expression CreateTypeNameExpression (System.Linq.Expressions.Expression source, Microsoft.OData.Edm.IEdmStructuredType elementType, Microsoft.OData.Edm.IEdmModel model)
 }
 
+public interface Microsoft.AspNetCore.OData.Query.Validator.IApplyQueryValidator {
+	void Validate (Microsoft.AspNetCore.OData.Query.ApplyQueryOption applyQueryOption, Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings validationSettings)
+}
+
 public interface Microsoft.AspNetCore.OData.Query.Validator.IComputeQueryValidator {
 	void Validate (Microsoft.AspNetCore.OData.Query.ComputeQueryOption computeQueryOption, Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings validationSettings)
 }
@@ -3320,6 +3353,12 @@ public abstract class Microsoft.AspNetCore.OData.Query.Validator.QueryValidatorC
 	Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings ValidationSettings  { public get; public set; }
 }
 
+public class Microsoft.AspNetCore.OData.Query.Validator.ApplyQueryValidator : IApplyQueryValidator {
+	public ApplyQueryValidator ()
+
+	public virtual void Validate (Microsoft.AspNetCore.OData.Query.ApplyQueryOption applyQueryOption, Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings validationSettings)
+}
+
 public class Microsoft.AspNetCore.OData.Query.Validator.ComputeQueryValidator : IComputeQueryValidator {
 	public ComputeQueryValidator ()
 
@@ -3365,11 +3404,14 @@ public class Microsoft.AspNetCore.OData.Query.Validator.FilterValidatorContext :
 	public FilterValidatorContext ()
 
 	int CurrentAnyAllExpressionDepth  { public get; }
+	int CurrentFunctionCallDepth  { public get; }
 	int CurrentNodeCount  { public get; }
 	Microsoft.AspNetCore.OData.Query.FilterQueryOption Filter  { public get; public set; }
 
 	public Microsoft.AspNetCore.OData.Query.Validator.FilterValidatorContext Clone ()
+	public void EnterFunctionCall ()
 	public void EnterLambda ()
+	public void ExitFunctionCall ()
 	public void ExitLambda ()
 	public void IncrementNodeCount ()
 }
@@ -3390,8 +3432,10 @@ public class Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings 
 	Microsoft.AspNetCore.OData.Query.AllowedQueryOptions AllowedQueryOptions  { public get; public set; }
 	int MaxAnyAllExpressionDepth  { public get; public set; }
 	int MaxExpansionDepth  { public get; public set; }
+	int MaxFunctionCallDepth  { public get; public set; }
 	int MaxNodeCount  { public get; public set; }
 	int MaxOrderByNodeCount  { public get; public set; }
+	System.Nullable`1[[System.Int32]] MaxSelectExpandNodeCount  { public get; public set; }
 	System.Nullable`1[[System.Int32]] MaxSkip  { public get; public set; }
 	System.Nullable`1[[System.Int32]] MaxTop  { public get; public set; }
 }
