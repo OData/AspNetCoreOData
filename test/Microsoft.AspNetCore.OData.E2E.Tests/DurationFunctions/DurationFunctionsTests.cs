@@ -128,17 +128,45 @@ public class DurationFunctionsTests : WebApiTestBase<DurationFunctionsTests>
 
     #region $compute
 
+    public static TheoryDataSet<string, string, int[], decimal?[]> TotalSecondsInDollarComputeData
+    {
+        get
+        {
+            return new TheoryDataSet<string, string, int[], decimal?[]>
+            {
+                {
+                    "$compute=totalseconds(Duration) as DurationSeconds&$filter=DurationSeconds gt 60&$select=Id,DurationSeconds",
+                    "DurationSeconds",
+                    new[] { 3, 4 },
+                    new decimal?[] { 3600m, 9000m }
+                },
+                {
+                    "$compute=totalseconds(Duration) as DurationSeconds&$filter=DurationSeconds eq 1.5&$select=Id,DurationSeconds",
+                    "DurationSeconds",
+                    new[] { 1 },
+                    new decimal?[] { 1.5m }
+                },
+                {
+                    "$compute=totalseconds(NullableDuration) as NullableSeconds&$filter=NullableSeconds eq null&$select=Id,NullableSeconds",
+                    "NullableSeconds",
+                    new[] { 2, 4 },
+                    new decimal?[] { null, null }
+                },
+            };
+        }
+    }
+
     [Theory]
-    [InlineData("$compute=totalseconds(Duration) as DurationSeconds&$filter=DurationSeconds gt 60", new[] { 3, 4 })]
-    [InlineData("$compute=totalseconds(Duration) as DurationSeconds&$filter=DurationSeconds eq 1.5", new[] { 1 })]
-    [InlineData("$compute=totalseconds(NullableDuration) as NullableSeconds&$filter=NullableSeconds eq null", new[] { 2, 4 })]
-    public async Task CanUseTotalSecondsInDollarCompute(string query, int[] expectedIds)
+    [MemberData(nameof(TotalSecondsInDollarComputeData))]
+    public async Task CanUseTotalSecondsInDollarCompute(string query, string computedProperty, int[] expectedIds, decimal?[] expectedValues)
     {
         // Arrange & Act
         JObject payload = await GetPayloadAsync($"odata/DurationCustomers?{query}");
 
         // Assert
         Assert.Equal(expectedIds, GetIds(payload));
+        Assert.All(payload["value"], item => Assert.NotNull(item[computedProperty]));
+        Assert.Equal(expectedValues, GetDecimals(payload, computedProperty));
     }
 
     [Fact]
