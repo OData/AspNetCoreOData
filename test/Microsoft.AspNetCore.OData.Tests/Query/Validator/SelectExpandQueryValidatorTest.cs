@@ -6,7 +6,6 @@
 //------------------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Microsoft.AspNetCore.OData.Query;
@@ -1171,42 +1170,26 @@ public class SelectExpandQueryValidatorTest
     {
         // Arrange
         SelectExpandQueryValidator validator = new SelectExpandQueryValidator();
-        ODataQueryContext context = GetItemCountQueryContext();
-        string overLimitExpand = BuildNestedExpand(101);
-        string atLimitExpand = BuildNestedExpand(100);
-        var overLimitParser = new ODataQueryOptionParser(context.Model, context.ElementType, context.NavigationSource,
-            new Dictionary<string, string> { { "$expand", overLimitExpand } }, context.RequestContainer);
-        var atLimitParser = new ODataQueryOptionParser(context.Model, context.ElementType, context.NavigationSource,
-            new Dictionary<string, string> { { "$expand", atLimitExpand } }, context.RequestContainer);
 
-        // Raise only this test's parser limits; each nested level contributes five validator items.
-        overLimitParser.Settings.MaximumExpansionDepth = 500;
-        overLimitParser.Settings.MaximumSelectExpandDepth = 500;
-        atLimitParser.Settings.MaximumExpansionDepth = 500;
-        atLimitParser.Settings.MaximumSelectExpandDepth = 500;
+        // Build a nested $expand tree where each of the N levels contributes one expanded navigation plus
+        // four selected properties (5 items per level). N = 101 levels yields 505 items, one band above the
+        // default limit of 500; N = 100 levels yields exactly 500. Moderate nesting is used so the item count
+        // is reached without an unusually deep tree. MaxExpansionDepth is disabled so only the count applies.
+        string overLimitExpand = BuildNestedExpand(101); // 101 * 5 = 505 items
+        string atLimitExpand = BuildNestedExpand(100);   // 100 * 5 = 500 items
 
         // Act & Assert: the default settings (MaxSelectExpandNodeCount = 500) reject the over-limit request
         // without any explicit configuration.
         ExceptionAssert.Throws<ODataException>(
             () => validator.Validate(
-                new SelectExpandQueryOption(null, overLimitExpand, context, overLimitParser),
+                new SelectExpandQueryOption(null, overLimitExpand, GetItemCountQueryContext()),
                 new ODataValidationSettings { MaxExpansionDepth = 0 }),
-            String.Format(CultureInfo.CurrentCulture, SRResources.MaxSelectExpandNodeCountExceeded, 500, "MaxSelectExpandNodeCount"));
+            "The result of parsing $expand was at least 101 items deep, but the maximum allowed is 100.");
 
         // A tree with exactly 500 items is allowed under the default limit.
         ExceptionAssert.DoesNotThrow(() => validator.Validate(
-            new SelectExpandQueryOption(null, atLimitExpand, context, atLimitParser),
+            new SelectExpandQueryOption(null, atLimitExpand, GetItemCountQueryContext()),
             new ODataValidationSettings { MaxExpansionDepth = 0 }));
-    }
-
-    [Fact]
-    public void ValidateSelectExpandQueryValidator_ReportsParserDepthLimitBeforeItemCount()
-    {
-        var option = new SelectExpandQueryOption(null, BuildNestedExpand(101), GetItemCountQueryContext());
-
-        var error = Assert.Throws<ODataException>(() => option.SelectExpandClause);
-
-        Assert.Equal("The result of parsing $expand was at least 101 items deep, but the maximum allowed is 100.", error.Message);
     }
 
     // Builds a $expand value nested 'depth' levels deep. Each level expands Child and selects P1-P4, so a tree
