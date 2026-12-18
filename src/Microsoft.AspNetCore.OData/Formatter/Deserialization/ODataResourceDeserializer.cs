@@ -273,12 +273,12 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
 
             if (readContext.IsDeltaOfT || readContext.IsDeltaDeleted)
             {
-                ICollection<string> updatableProperties = model.GetAllProperties(structuredType.StructuredDefinition());
+                IEnumerable<string> updatablePoperties = model.GetAllProperties(structuredType.StructuredDefinition());
                 if (readContext.IgnoreEntityKeys && structuredType.IsEntity())
                 {
                     // Exclude keys before Delta construction so PATCH cannot copy supplied keys and PUT cannot reset omitted keys.
-                    HashSet<string> keys = new HashSet<string>(structuredType.AsEntity().Key().Select(key => model.GetClrPropertyName(key)), StringComparer.Ordinal);
-                    updatableProperties = updatableProperties.Where(property => !keys.Contains(property)).ToList();
+                    IEnumerable<string> keyNames = structuredType.AsEntity().Key().Select(key => model.GetClrPropertyName(key));
+                    updatablePoperties = updatablePoperties.Except(keyNames);
                 }
 
                 if (structuredType.IsOpen())
@@ -286,12 +286,12 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
                     PropertyInfo dynamicDictionaryPropertyInfo = model.GetDynamicPropertyDictionary(
                         structuredType.StructuredDefinition());
 
-                    return Activator.CreateInstance(readContext.ResourceType, clrType, updatableProperties,
+                    return Activator.CreateInstance(readContext.ResourceType, clrType, updatablePoperties,
                         dynamicDictionaryPropertyInfo, structuredType.IsComplex());
                 }
                 else
                 {
-                    return Activator.CreateInstance(readContext.ResourceType, clrType, updatableProperties, null, structuredType.IsComplex());
+                    return Activator.CreateInstance(readContext.ResourceType, clrType, updatablePoperties, null, structuredType.IsComplex());
                 }
             }
             else
