@@ -11,7 +11,9 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OData.Batch;
 using Microsoft.AspNetCore.OData.Deltas;
 using Microsoft.AspNetCore.OData.Routing.Controllers;
 using Microsoft.AspNetCore.OData.TestCommon;
@@ -24,7 +26,7 @@ using Xunit;
 
 namespace Microsoft.AspNetCore.OData.E2E.Tests.Validation;
 
-public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
+public partial class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
 {
     public DeltaKeyUpdateTests(WebApiTestFixture<DeltaKeyUpdateTests> fixture) : base(fixture)
     {
@@ -37,6 +39,7 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
         builder.EntitySet<DeltaKeyCustomer>("DeltaKeyDetachedCustomers");
         builder.EntitySet<DeltaKeyCustomer>("DeltaKeyTrackedCustomers");
         builder.EntitySet<DeltaKeyCustomer>("DeltaKeyUpsertCustomers");
+        builder.EntitySet<DeltaKeyCustomer>("DeltaKeyPostDeltaCustomers");
         builder.EntitySet<DeltaKeyOrderLine>("DeltaKeyOrderLines").EntityType.HasKey(line => new { line.OrderId, line.LineNo });
 
         services.AddSingleton<DeltaKeyUpdateStore>();
@@ -47,8 +50,19 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
             return connection;
         });
         services.AddDbContext<DeltaKeyUpdateContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<SqliteConnection>()));
-        services.ConfigureControllers(typeof(DeltaKeyCustomersController), typeof(DeltaKeyDetachedCustomersController), typeof(DeltaKeyTrackedCustomersController), typeof(DeltaKeyUpsertCustomersController), typeof(DeltaKeyOrderLinesController), typeof(DeltaKeyUpdateDataController));
-        services.AddControllers().AddOData(options => options.AddRouteComponents("odata", builder.GetEdmModel()));
+        services.ConfigureControllers(typeof(DeltaKeyCustomersController), typeof(DeltaKeyDetachedCustomersController), typeof(DeltaKeyTrackedCustomersController), typeof(DeltaKeyUpsertCustomersController), typeof(DeltaKeyPostDeltaCustomersController), typeof(DeltaKeyOrderLinesController), typeof(DeltaKeyUpdateDataController));
+        services.AddControllers().AddOData(options =>
+        {
+            options.EnableContinueOnErrorHeader = true;
+            options.AddRouteComponents("odata", builder.GetEdmModel(), new DefaultODataBatchHandler());
+        });
+    }
+
+    protected static void UpdateConfigure(IApplicationBuilder app)
+    {
+        app.UseODataBatching();
+        app.UseRouting();
+        app.UseEndpoints(endpoints => endpoints.MapControllers());
     }
 
     [Theory]
@@ -536,6 +550,28 @@ public class DeltaKeyCustomersController : ODataController
     }
 }
 
+public class DeltaKeyPostDeltaCustomersController : ODataController
+{
+    private readonly DeltaKeyUpdateStore _store;
+
+    public DeltaKeyPostDeltaCustomersController(DeltaKeyUpdateStore store)
+    {
+        _store = store;
+    }
+
+    public IActionResult Post([FromBody] Delta<DeltaKeyCustomer> delta)
+    {
+        if (!ModelState.IsValid || delta == null)
+        {
+            return BadRequest(ModelState);
+        }
+
+        DeltaKeyCustomer customer = delta.GetInstance();
+        _store.Customers.Add(customer);
+        return Created(customer);
+    }
+}
+
 public class DeltaKeyUpsertCustomersController : ODataController
 {
     private readonly DeltaKeyUpdateStore _store;
@@ -591,6 +627,7 @@ public class DeltaKeyDetachedCustomersController : ODataController
         patch.Put(customer);
         _context.Update(customer);
         _context.SaveChanges();
+        _context.Entry(customer).State = EntityState.Detached;
         return Ok(customer);
     }
 
@@ -616,6 +653,7 @@ public class DeltaKeyDetachedCustomersController : ODataController
         patch.Patch(customer);
         _context.Update(customer);
         _context.SaveChanges();
+        _context.Entry(customer).State = EntityState.Detached;
         return Ok(customer);
     }
 
@@ -628,6 +666,7 @@ public class DeltaKeyDetachedCustomersController : ODataController
 
         _context.Customers.Add(customer);
         _context.SaveChanges();
+        _context.Entry(customer).State = EntityState.Detached;
         return Created(customer);
     }
 }
