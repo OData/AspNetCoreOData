@@ -92,13 +92,6 @@ extends:
           inputs:
             projects: $(Build.SourcesDirectory)\test\Microsoft.AspNetCore.OData.Tests\Microsoft.AspNetCore.OData.Tests.csproj
             arguments: --configuration $(BuildConfiguration) --no-incremental
-        - task: PowerShell@2
-          displayName: Early Delta key-update unit regressions
-          timeoutInMinutes: 5
-          inputs:
-            targetType: filePath
-            filePath: '$(Build.SourcesDirectory)\tool\TestDeltaKeyRegressions.ps1'
-            arguments: '-Suite Unit -Configuration "$(BuildConfiguration)" -NoBuild'
         - task: DotNetCoreCLI@2
           displayName: Build UT(Microsoft.AspNetCore.OData.NewtonsoftJson.Tests)
           inputs:
@@ -109,13 +102,6 @@ extends:
           inputs:
             projects: $(Build.SourcesDirectory)\test\Microsoft.AspNetCore.OData.E2E.Tests\Microsoft.AspNetCore.OData.E2E.Tests.csproj
             arguments: --configuration $(BuildConfiguration) --no-incremental
-        - task: PowerShell@2
-          displayName: Early Delta key-update E2E regressions
-          timeoutInMinutes: 5
-          inputs:
-            targetType: filePath
-            filePath: '$(Build.SourcesDirectory)\tool\TestDeltaKeyRegressions.ps1'
-            arguments: '-Suite E2E -Configuration "$(BuildConfiguration)" -NoBuild'
         - task: DotNetCoreCLI@2
           displayName: Unit Tests (Microsoft.AspNetCore.OData.Tests)
           inputs:
