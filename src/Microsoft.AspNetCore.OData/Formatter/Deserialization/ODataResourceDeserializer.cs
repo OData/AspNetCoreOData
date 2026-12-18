@@ -86,17 +86,24 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
             }
         }
 
-        // Classify the root update here; nested resources share the request but may need their keys for identification.
-        bool isPatchOrPutMethod = HttpMethods.IsPatch(readContext.Request?.Method) || HttpMethods.IsPut(readContext.Request?.Method);
-        readContext.IgnoreEntityKeys = readContext.IsDeltaOfT && structuredType.IsEntity() && isPatchOrPutMethod;
-
         ODataReader odataReader = await messageReader
             .CreateODataResourceReaderAsync(navigationSource, structuredType.StructuredDefinition()).ConfigureAwait(false);
         ODataResourceWrapper topLevelResource = await odataReader.ReadResourceOrResourceSetAsync().ConfigureAwait(false)
             as ODataResourceWrapper;
         Contract.Assert(topLevelResource != null);
 
-        return ReadInline(topLevelResource, structuredType, readContext);
+        try
+        {
+            // Nested resources share the request but may need their keys for identification.
+            readContext.IgnoreEntityKeys = readContext.IsDeltaOfT &&
+                structuredType.IsEntity() &&
+                (HttpMethods.IsPatch(readContext.Request?.Method) || HttpMethods.IsPut(readContext.Request?.Method));
+            return ReadInline(topLevelResource, structuredType, readContext);
+        }
+        finally
+        {
+            readContext.IgnoreEntityKeys = false;
+        }
     }
 
     /// <inheritdoc />
