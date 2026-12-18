@@ -6,7 +6,6 @@
 //------------------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -50,8 +49,8 @@ internal static class RequestPreferenceHelpers
             pageSize = GetMaxPageSize(preferences, MaxPageSize);
             if (pageSize < 0)
             {
-                // maxpagesize supersedes odata.maxpagesize, so only fall back to odata.maxpagesize
-                // when no maxpagesize preference was supplied.
+                // A parsed maxpagesize takes precedence, including zero (which is ignored rather than falling back).
+                // Only an absent or unparseable maxpagesize allows fallback to odata.maxpagesize.
                 pageSize = GetMaxPageSize(preferences, ODataMaxPageSize);
             }
 
@@ -63,11 +62,17 @@ internal static class RequestPreferenceHelpers
         return false;
     }
 
-    private static int GetMaxPageSize(IEnumerable<string> preferences, string preferenceHeaderName)
+    private static int GetMaxPageSize(StringValues preferences, string preferenceHeaderName)
     {
         const int Failed = -1;
+        // Repeated Prefer headers can produce multiple values; search them in order.
         foreach (string preference in preferences)
         {
+            if (String.IsNullOrEmpty(preference))
+            {
+                continue;
+            }
+
             int matchIndex = IndexOfPreferenceName(preference, preferenceHeaderName);
             if (matchIndex < 0)
             {
@@ -102,11 +107,12 @@ internal static class RequestPreferenceHelpers
         return Failed;
     }
 
-    // Returns the index of the first occurrence of the preference name that is not part of a quoted-string value,
-    // or -1 when the name only appears inside quoted strings.
+    // Returns the index of the first preference token outside quoted strings, or -1 when it is absent.
     private static int IndexOfPreferenceName(string preference, string preferenceHeaderName)
     {
         bool inQuotes = false;
+        // Only the start of a header value or an unquoted comma can begin a preference; whitespace is ignored.
+        bool atPreferenceStart = true;
         for (int i = 0; i < preference.Length; i++)
         {
             char c = preference[i];
@@ -125,10 +131,25 @@ internal static class RequestPreferenceHelpers
             else if (c == '"')
             {
                 inQuotes = true;
+                atPreferenceStart = false;
             }
-            else if (preference.AsSpan(i).StartsWith(preferenceHeaderName, StringComparison.OrdinalIgnoreCase))
+            else if (c == ',')
             {
-                return i;
+                atPreferenceStart = true;
+            }
+            else if (!Char.IsWhiteSpace(c))
+            {
+                if (atPreferenceStart && preference.AsSpan(i).StartsWith(preferenceHeaderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    int end = i + preferenceHeaderName.Length;
+                    // Reject longer names, but retain the existing handling of bare tokens and parameter separators.
+                    if (end == preference.Length || preference[end] is '=' or ',' or ';' || Char.IsWhiteSpace(preference[end]))
+                    {
+                        return i;
+                    }
+                }
+
+                atPreferenceStart = false;
             }
         }
 

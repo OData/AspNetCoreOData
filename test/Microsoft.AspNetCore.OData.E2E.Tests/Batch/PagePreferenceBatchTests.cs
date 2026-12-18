@@ -72,13 +72,22 @@ public class PagePreferenceBatchTests : WebApiTestBase<PagePreferenceBatchTests>
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task BatchInnerPreferencesRemainRequestLocal(bool json, bool multiple)
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    public async Task BatchInnerPreferencesRemainRequestLocal(bool json, bool multiple, bool quoted)
     {
         string preference = "maxpagesize=" + new string('0', 4096) + "2";
+        if (quoted)
+        {
+            preference = "note=\"maxpagesize=1\", " + preference;
+        }
+
         string payload;
         if (json)
         {
@@ -109,6 +118,7 @@ public class PagePreferenceBatchTests : WebApiTestBase<PagePreferenceBatchTests>
 
         using var client = CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, "queries/$batch");
+        request.Headers.TryAddWithoutValidation("Prefer", "note=\"maxpagesize=1\"");
         request.Content = new StringContent(payload, Encoding.UTF8);
         request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(json ? "application/json" : "multipart/mixed; boundary=batch_query");
         using var response = await client.SendAsync(request);
