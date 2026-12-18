@@ -1534,6 +1534,21 @@ public class FilterBinderTests
     }
 
     [Theory]
+    [InlineData("totalseconds(null) eq null", true)]
+    [InlineData("totalseconds(null) ne null", false)]
+    [InlineData("totalseconds(null) gt 60", false)]
+    [InlineData("totalseconds(cast(null,Edm.Duration)) eq null", true)]
+    [InlineData("totalseconds(cast(null,Edm.Duration)) gt 60", false)]
+    public void DateFunctions_TotalSecondsFunction_NullConstant(string filter, bool expected)
+    {
+        // Arrange & Act
+        var filters = BindFilterAndVerify<Product>(filter);
+
+        // Assert
+        InvokeFiltersAndVerify(filters, new Product(), (expected, expected));
+    }
+
+    [Theory]
     [InlineData("date(DiscontinuedDate) eq 2015-02-26",
         "$it => (((($it.DiscontinuedDate.Value.Year * 10000) + ($it.DiscontinuedDate.Value.Month * 100)) + $it.DiscontinuedDate.Value.Day) == (((2015-02-26.Year * 10000) + (2015-02-26.Month * 100)) + 2015-02-26.Day))")]
     [InlineData("date(DiscontinuedDate) lt 2016-02-26",

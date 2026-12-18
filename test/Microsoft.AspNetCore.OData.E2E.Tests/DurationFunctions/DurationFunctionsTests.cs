@@ -89,6 +89,19 @@ public class DurationFunctionsTests : WebApiTestBase<DurationFunctionsTests>
     }
 
     [Theory]
+    [InlineData("$filter=totalseconds(null) eq null", new[] { 1, 2, 3, 4, 5 })]
+    [InlineData("$filter=totalseconds(null) gt 60", new int[] { })]
+    [InlineData("$filter=totalseconds(cast(null,Edm.Duration)) eq null", new[] { 1, 2, 3, 4, 5 })]
+    public async Task CanFilterByTotalSecondsOfNullConstant(string filter, int[] expectedIds)
+    {
+        // Arrange & Act
+        JObject payload = await GetPayloadAsync($"odata/DurationCustomers?{filter}");
+
+        // Assert
+        Assert.Equal(expectedIds, GetIds(payload));
+    }
+
+    [Theory]
     [InlineData("$filter=totalseconds(End sub Start) gt 3600", new[] { 3, 4 })]
     [InlineData("$filter=totalseconds(End sub Start) eq 3600", new[] { 2 })]
     // 'End' is before 'Start' for customer 5, so the duration is negative.

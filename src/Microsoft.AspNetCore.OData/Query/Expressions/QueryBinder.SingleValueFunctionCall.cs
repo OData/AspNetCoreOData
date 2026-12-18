@@ -528,9 +528,13 @@ public abstract partial class QueryBinder
         CheckArgumentNull(node, context, ClrCanonicalFunctions.TotalSecondsFunctionName);
 
         Expression[] arguments = BindArguments(node.Parameters, context);
-        Contract.Assert(arguments.Length == 1 && ExpressionBinderHelper.IsTimeSpan(arguments[0].Type));
+        Contract.Assert(arguments.Length == 1 && (arguments[0] == NullConstant || ExpressionBinderHelper.IsTimeSpan(arguments[0].Type)));
 
         Expression parameter = arguments[0];
+        if (parameter == NullConstant)
+        {
+            return Expression.Convert(NullConstant, typeof(decimal?));
+        }
 
         // TimeSpan.TotalSeconds is a double; the spec mandates Edm.Decimal.
         Expression totalSeconds = ExpressionBinderHelper.MakePropertyAccess(
