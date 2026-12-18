@@ -17,6 +17,7 @@ using System.Xml;
 using Microsoft.AspNetCore.OData.E2E.Tests.Extensions;
 using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.Edm.Csdl;
 using Microsoft.OData.ModelBuilder;
@@ -42,6 +43,96 @@ public class ServerSidePagingTests : WebApiTestBase<ServerSidePagingTests>
         var body = JObject.Parse(text);
         Assert.Equal(expectedCount, Assert.IsType<JArray>(body["value"]).Count);
         Assert.EndsWith("ServerSidePagingCustomers?$skip=" + expectedCount, (string)body["@odata.nextLink"]);
+    }
+
+    [Theory]
+    [InlineData("note=\"maxpagesize=1\", maxpagesize=2", 2)]
+    [InlineData("note=\"maxpagesize=1\", odata.maxpagesize=2", 2)]
+    [InlineData("note=\"maxpagesize=1\"", 5)]
+    [InlineData("maxpagesize=9", 5)]
+    [InlineData("odata.maxpagesize=2, maxpagesize=3", 3)]
+    [InlineData("maxpagesize=3, odata.maxpagesize=2", 3)]
+    [InlineData("maxpagesize=0, odata.maxpagesize=2", 5)]
+    [InlineData("maxpagesize=invalid, odata.maxpagesize=2", 2)]
+    [InlineData("notmaxpagesize=2", 5)]
+    [InlineData("note= maxpagesize=2", 5)]
+    [InlineData("note=\"a\\\"maxpagesize=1\", maxpagesize=2", 2)]
+    [InlineData(null, 5)]
+    public async Task QuotedPagePreference_PreservesActualHttpPageAndNextLink(string preference, int expectedCount)
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/prefix/ServerSidePagingCustomers");
+        if (preference != null)
+        {
+            request.Headers.TryAddWithoutValidation("Prefer", preference);
+        }
+
+        using var response = await client.SendAsync(request);
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JObject.Parse(text);
+        Assert.Equal(expectedCount, Assert.IsType<JArray>(body["value"]).Count);
+        string nextLink = (string)body["@odata.nextLink"];
+        Assert.EndsWith("ServerSidePagingCustomers?$skip=" + expectedCount, nextLink);
+        using var nextRequest = new HttpRequestMessage(HttpMethod.Get, nextLink);
+        using var nextResponse = await client.SendAsync(nextRequest);
+        Assert.Equal(HttpStatusCode.OK, nextResponse.StatusCode);
+        var nextBody = JObject.Parse(await nextResponse.Content.ReadAsStringAsync());
+        Assert.Equal(7 - expectedCount, Assert.IsType<JArray>(nextBody["value"]).Count);
+        Assert.Null(nextBody["@odata.nextLink"]);
+    }
+
+    [Fact]
+    public async Task QuotedPagePreference_EmptyValueIsRejectedByOutputFormatter()
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/prefix/ServerSidePagingCustomers");
+        request.Headers.TryAddWithoutValidation("Prefer", "maxpagesize=, odata.maxpagesize=2");
+        var exception = await Assert.ThrowsAsync<ODataException>(() => client.SendAsync(request));
+        Assert.Contains("Prefer", exception.Message);
+        Assert.Contains("maxpagesize=", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("maxpagesize=2", 2)]
+    [InlineData("odata.maxpagesize=2", 2)]
+    [InlineData("", 5)]
+    [InlineData(null, 5)]
+    public async Task QuotedPagePreference_WithLongPreference_PreservesActualHttpPageAndNextLink(string maxpagesize, int expectedCount)
+    {
+        string preference = "note=\"" + new string('x', 4096) + "maxpagesize=4\"";
+        if (!String.IsNullOrEmpty(maxpagesize))
+        {
+            preference += ", " + maxpagesize;
+        }
+
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/prefix/ServerSidePagingCustomers");
+        request.Headers.TryAddWithoutValidation("Prefer", preference);
+        using var response = await client.SendAsync(request);
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JObject.Parse(text);
+        Assert.Equal(expectedCount, Assert.IsType<JArray>(body["value"]).Count);
+        Assert.EndsWith("ServerSidePagingCustomers?$skip=" + expectedCount, (string)body["@odata.nextLink"]);
+    }
+
+    [Theory]
+    [InlineData("maxpagesize=2")]
+    [InlineData("odata.maxpagesize=2")]
+    public async Task QuotedPagePreference_InLaterHeaderValue_PreservesActualHttpPageAndNextLink(string preference)
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/prefix/ServerSidePagingCustomers");
+        request.Headers.TryAddWithoutValidation("Prefer", "note=\"maxpagesize=1\"");
+        request.Headers.TryAddWithoutValidation("Prefer", preference);
+        Assert.Equal(new[] { "note=\"maxpagesize=1\"", preference }, request.Headers.GetValues("Prefer"));
+        using var response = await client.SendAsync(request);
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JObject.Parse(text);
+        Assert.Equal(2, Assert.IsType<JArray>(body["value"]).Count);
+        Assert.EndsWith("ServerSidePagingCustomers?$skip=2", (string)body["@odata.nextLink"]);
     }
 
     public ServerSidePagingTests(WebApiTestFixture<ServerSidePagingTests> fixture)
