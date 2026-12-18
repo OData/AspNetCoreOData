@@ -952,19 +952,21 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
 
         [Theory]
         [MemberData(nameof(OtherFunctions_SomeSingleParameterCasts))]
-        public void OtherFunctions_SomeSingleParameterCasts_ThrowODataException(AllowedFunctions unused, string query, string unusedName)
+        public void OtherFunctions_SomeSingleParameterCasts_ThrowODataException(AllowedFunctions unused, string query, string functionName)
         {
             // Arrange
             var settings = new ODataValidationSettings
             {
                 AllowedFunctions = AllowedFunctions.None,
             };
-            var expectedMessage = "Cast or IsOf Function must have a type in its arguments.";
+            var expectedMessage = string.Format(
+                "Function '{0}' is not allowed. " +
+                "To allow it, set the 'AllowedFunctions' property on EnableQueryAttribute or QueryValidationSettings.",
+                functionName);
             var option = new FilterQueryOption(query, _productContext);
 
             // Act & Assert
             Assert.NotEqual(AllowedFunctions.None, unused);
-            Assert.NotNull(unusedName);
             ExceptionAssert.Throws<ODataException>(() => _validator.Validate(option, settings), expectedMessage);
         }
 

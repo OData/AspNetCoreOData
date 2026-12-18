@@ -33,6 +33,7 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
     public class FilterBinderTests
     {
         private const string NotTesting = "";
+        private const string UnquotedTypeCastError = "Unable to cast object of type 'Microsoft.OData.UriParser.SingleResourceCastNode' to type 'Microsoft.OData.UriParser.ConstantNode'.";
 
         private static Dictionary<Type, IEdmModel> _modelCache = new Dictionary<Type, IEdmModel>();
 
@@ -1970,7 +1971,7 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
             // Arrange & Act & Assert
             ExceptionAssert.Throws<ODataException>(
                 () => BindFilterAndVerify<DataTypes>("SimpleEnumProp in ('First', null)"),
-                "A null value was found with the expected type 'Microsoft.AspNetCore.OData.Tests.Models.SimpleEnum[Nullable=False]'. The expected type 'Microsoft.AspNetCore.OData.Tests.Models.SimpleEnum[Nullable=False]' does not allow null values.");
+                "The string 'null' is not a valid enumeration type constant.");
         }
 
         [Fact]
@@ -1988,31 +1989,21 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
         }
 
         [Fact]
-        public void EnumInExpression_NullableEnum_WithNullValue()
+        public void EnumInExpression_NullableEnum_WithNullValue_Throws()
         {
             // Arrange & Act & Assert
-            var result = BindFilterAndVerify<DataTypes>(
-                "NullableSimpleEnumProp in ('First', null)",
-                "$it => System.Collections.Generic.List`1[System.Nullable`1[Microsoft.AspNetCore.OData.Tests.Models.SimpleEnum]].Contains($it.NullableSimpleEnumProp)");
-            Expression<Func<DataTypes, bool>> expression = result.Item2 as Expression<Func<DataTypes, bool>>;
-
-            var memberAccess = (MemberExpression)((MethodCallExpression)expression.Body).Arguments[0];
-            var values = (IList<SimpleEnum?>)ExpressionBinderHelper.ExtractParameterizedConstant(memberAccess);
-            Assert.Equal(new SimpleEnum?[] { SimpleEnum.First, null }, values);
+            ExceptionAssert.Throws<ODataException>(
+                () => BindFilterAndVerify<DataTypes>("NullableSimpleEnumProp in ('First', null)"),
+                "The string 'null' is not a valid enumeration type constant.");
         }
 
         [Fact]
-        public void EnumInExpression_NullableEnum_WithNullValueFirst()
+        public void EnumInExpression_NullableEnum_WithNullValueFirst_Throws()
         {
             // Arrange & Act & Assert
-            var result = BindFilterAndVerify<DataTypes>(
-                "NullableSimpleEnumProp in (null, 'First')",
-                "$it => System.Collections.Generic.List`1[System.Nullable`1[Microsoft.AspNetCore.OData.Tests.Models.SimpleEnum]].Contains($it.NullableSimpleEnumProp)");
-            Expression<Func<DataTypes, bool>> expression = result.Item2 as Expression<Func<DataTypes, bool>>;
-
-            var memberAccess = (MemberExpression)((MethodCallExpression)expression.Body).Arguments[0];
-            var values = (IList<SimpleEnum?>)ExpressionBinderHelper.ExtractParameterizedConstant(memberAccess);
-            Assert.Equal(new SimpleEnum?[] { null, SimpleEnum.First }, values);
+            ExceptionAssert.Throws<ODataException>(
+                () => BindFilterAndVerify<DataTypes>("NullableSimpleEnumProp in (null, 'First')"),
+                "The string 'null' is not a valid enumeration type constant.");
         }
 
         [Fact]
@@ -2387,9 +2378,10 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
         [Theory]
         [InlineData("cast(null,Microsoft.AspNetCore.OData.Tests.Models.Address) ne null",
             "Encountered invalid type cast. " +
-            "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.DataTypes'.")]
+            "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from '<null>'.")]
         [InlineData("cast(null,Microsoft.AspNetCore.OData.Tests.Models.DataTypes) ne null",
-            "Cast or IsOf Function must have a type in its arguments.")]
+            "Encountered invalid type cast. " +
+            "'Microsoft.AspNetCore.OData.Tests.Models.DataTypes' is not assignable from '<null>'.")]
         public void Cast_NonPrimitiveTarget_ThrowsODataException(string filter, string expectErrorMessage)
         {
             // Arrange & Act & Assert
@@ -2537,31 +2529,35 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
             InvokeFiltersAndVerify(filters, model, (true, true));
         }
 
-        public static TheoryDataSet<string> CastToUnquotedComplexType
+        public static TheoryDataSet<string, bool, string> CastToUnquotedComplexType
         {
             get
             {
-                return new TheoryDataSet<string>
+                return new TheoryDataSet<string, bool, string>
                 {
-                    { "cast(Microsoft.AspNetCore.OData.Tests.Models.Address) eq null" },
-                    { "cast(null, Microsoft.AspNetCore.OData.Tests.Models.Address) eq null" },
-                    { "cast('', Microsoft.AspNetCore.OData.Tests.Models.Address) eq null" },
-                    { "cast(SupplierAddress, Microsoft.AspNetCore.OData.Tests.Models.Address) eq null" },
+                    { "cast(Microsoft.AspNetCore.OData.Tests.Models.Address) eq null", false, "Microsoft.AspNetCore.OData.Tests.Models.Product" },
+                    { "cast(null, Microsoft.AspNetCore.OData.Tests.Models.Address) eq null", false, "<null>" },
+                    { "cast('', Microsoft.AspNetCore.OData.Tests.Models.Address) eq null", false, "Edm.String" },
+                    { "cast(SupplierAddress, Microsoft.AspNetCore.OData.Tests.Models.Address) eq null", true, null },
                 };
             }
         }
 
         [Theory]
         [MemberData(nameof(CastToUnquotedComplexType))]
-        public void CastToUnquotedComplexType_ThrowsODataException(string filter)
+        public void CastToUnquotedComplexType_Throws(string filter, bool rawCast, string sourceType)
         {
-            // Arrange
-            var expectedMessage =
-                "Encountered invalid type cast. " +
-                "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.";
-
-            // Act & Assert
-            ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            if (rawCast)
+            {
+                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
+                Assert.Equal(UnquotedTypeCastError, error.Message);
+            }
+            else
+            {
+                var expectedMessage = "Encountered invalid type cast. " +
+                    "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from '" + sourceType + "'.";
+                ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            }
         }
 
         public static TheoryDataSet<string> CastToQuotedComplexType
@@ -2594,25 +2590,25 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
             InvokeFiltersAndVerify(filters, model, (true, true));
         }
 
-        public static TheoryDataSet<string, string> CastToUnquotedEntityType
+        public static TheoryDataSet<string, bool, string> CastToUnquotedEntityType
         {
             get
             {
-                return new TheoryDataSet<string, string>
+                return new TheoryDataSet<string, bool, string>
                 {
                     {
                         "cast(Microsoft.AspNetCore.OData.Tests.Models.DerivedProduct)/DerivedProductName eq null",
-                        "Cast or IsOf Function must have a type in its arguments."
+                        true, null
                     },
                     {
                         "cast(null, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)/DerivedCategoryName eq null",
+                        false,
                         "Encountered invalid type cast. " +
-                        "'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'."
+                        "'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from '<null>'."
                     },
                     {
                         "cast(Category, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)/DerivedCategoryName eq null",
-                        "Encountered invalid type cast. " +
-                        "'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'."
+                        true, null
                     },
                 };
             }
@@ -2620,10 +2616,17 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
 
         [Theory]
         [MemberData(nameof(CastToUnquotedEntityType))]
-        public void CastToUnquotedEntityType_ThrowsODataException(string filter, string expectedMessage)
+        public void CastToUnquotedEntityType_Throws(string filter, bool rawCast, string expectedMessage)
         {
-            // Arrange & Act & Assert
-            ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            if (rawCast)
+            {
+                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
+                Assert.Equal(UnquotedTypeCastError, error.Message);
+            }
+            else
+            {
+                ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            }
         }
 
         [Theory]
@@ -2785,36 +2788,45 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
         }
 
         [Theory]
-        [InlineData("isof(Microsoft.AspNetCore.OData.Tests.Models.Address)")]
-        [InlineData("isof(null,Microsoft.AspNetCore.OData.Tests.Models.Address)")]
-        [InlineData("isof(null, Microsoft.AspNetCore.OData.Tests.Models.Address)")]
-        [InlineData("isof(SupplierAddress,Microsoft.AspNetCore.OData.Tests.Models.Address)")]
-        [InlineData("isof(SupplierAddress, Microsoft.AspNetCore.OData.Tests.Models.Address)")]
-        public void IsOfUnquotedComplexType_ThrowsODataException(string filter)
+        [InlineData("isof(Microsoft.AspNetCore.OData.Tests.Models.Address)", false, "Microsoft.AspNetCore.OData.Tests.Models.Product")]
+        [InlineData("isof(null,Microsoft.AspNetCore.OData.Tests.Models.Address)", false, "<null>")]
+        [InlineData("isof(null, Microsoft.AspNetCore.OData.Tests.Models.Address)", false, "<null>")]
+        [InlineData("isof(SupplierAddress,Microsoft.AspNetCore.OData.Tests.Models.Address)", true, null)]
+        [InlineData("isof(SupplierAddress, Microsoft.AspNetCore.OData.Tests.Models.Address)", true, null)]
+        public void IsOfUnquotedComplexType_Throws(string filter, bool rawCast, string sourceType)
         {
-            // Arrange
-            var expectedMessage =
-                "Encountered invalid type cast. " +
-                "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.";
-
-            // Act & Assert
-            ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            if (rawCast)
+            {
+                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
+                Assert.Equal(UnquotedTypeCastError, error.Message);
+            }
+            else
+            {
+                var expectedMessage = "Encountered invalid type cast. " +
+                    "'Microsoft.AspNetCore.OData.Tests.Models.Address' is not assignable from '" + sourceType + "'.";
+                ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            }
         }
 
         [Theory]
-        [InlineData("isof(Microsoft.AspNetCore.OData.Tests.Models.DerivedProduct)", "Cast or IsOf Function must have a type in its arguments.")]
-        [InlineData("isof(null,Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)",
-            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.")]
-        [InlineData("isof(null, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)",
-            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.")]
-        [InlineData("isof(Category,Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)",
-            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.")]
-        [InlineData("isof(Category, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)",
-            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from 'Microsoft.AspNetCore.OData.Tests.Models.Product'.")]
-        public void IsOfUnquotedEntityType_ThrowsODataException(string filter, string expectedMessage)
+        [InlineData("isof(Microsoft.AspNetCore.OData.Tests.Models.DerivedProduct)", true, null)]
+        [InlineData("isof(null,Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", false,
+            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from '<null>'.")]
+        [InlineData("isof(null, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", false,
+            "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from '<null>'.")]
+        [InlineData("isof(Category,Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", true, null)]
+        [InlineData("isof(Category, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", true, null)]
+        public void IsOfUnquotedEntityType_Throws(string filter, bool rawCast, string expectedMessage)
         {
-            // Arrange & Act & Assert
-            ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            if (rawCast)
+            {
+                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
+                Assert.Equal(UnquotedTypeCastError, error.Message);
+            }
+            else
+            {
+                ExceptionAssert.Throws<ODataException>(() => BindFilterAndVerify<Product>(filter), expectedMessage);
+            }
         }
 
         [Theory]
