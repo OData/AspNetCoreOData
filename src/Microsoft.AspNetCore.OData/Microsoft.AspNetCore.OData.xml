@@ -685,6 +685,24 @@
             <param name="preferences"></param>
             <returns></returns>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.Batch.ODataBatchReaderExtensions.IsPathWithinServiceRoot(Microsoft.AspNetCore.Http.PathString,System.String,Microsoft.AspNetCore.Http.PathString)">
+            <summary>
+            Determines whether a request path falls within the OData service root.
+            </summary>
+            <remarks>
+            <para>This path-prefix check prevents requests from escaping a configured route prefix or
+            application path base via a same-authority absolute URL or via dot-segment traversal in a
+            Content-ID reference ($1/../../../other), which the .NET Uri constructor normalises.
+            Endpoint routing separately ensures that the selected destination is an OData endpoint.</para>
+            <para>Only when both routePrefix and pathBase are absent (true host-root service) is every
+            path in scope. If the app is mounted under a PathBase (e.g. "/base"), sub-requests
+            must still fall under that base even when there is no OData route prefix.</para>
+            </remarks>
+            <param name="requestPath">The absolute path of the request.</param>
+            <param name="routePrefix">The OData route prefix.</param>
+            <param name="pathBase">The application path base.</param>
+            <returns><see langword="true"/> if the request path is within the service root; otherwise, <see langword="false"/>.</returns>
+        </member>
         <member name="T:Microsoft.AspNetCore.OData.Batch.ODataBatchRequestItem">
             <summary>
             Represents an OData batch request.
@@ -1217,19 +1235,19 @@
             <param name="elementType">out: the element type of the collection.</param>
             <returns>True if the type is an enumeration; false otherwise.</returns>
         </member>
-        <member name="M:Microsoft.AspNetCore.OData.Common.TypeHelper.IsAsyncEnumerableType(System.Type)">
-            <summary>
-            Determines whether the specified <see cref="T:System.Type"/> represents an <see cref="T:System.Collections.Generic.IAsyncEnumerable`1"/> type.
-            </summary>
-            <param name="clrType">The <see cref="T:System.Type"/> to evaluate.</param>
-            <returns>True if the type is an enumeration; false otherwise.</returns>
-        </member>
         <member name="M:Microsoft.AspNetCore.OData.Common.TypeHelper.IsPrimitiveOrKnownType(System.Type)">
             <summary>
             Check whether the given type is a primitive type or known type.
             </summary>
             <param name="type">The type to validate.</param>
             <returns>True if type is primitive or known type, otherwise False.</returns>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Common.TypeHelper.IsAsyncEnumerableType(System.Type)">
+            <summary>
+            Determines whether the specified <see cref="T:System.Type"/> represents an <see cref="T:System.Collections.Generic.IAsyncEnumerable`1"/> type.
+            </summary>
+            <param name="clrType">The <see cref="T:System.Type"/> to evaluate.</param>
+            <returns>True if the type is an enumeration; false otherwise.</returns>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Common.TypeHelper.GetImplementedIEnumerableType(System.Type)">
             <summary>
@@ -6587,10 +6605,29 @@
             Provides extension methods for <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/> to add OData routes.
             </summary>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataMessageSizeLimit(Microsoft.AspNetCore.Builder.IApplicationBuilder)">
+            <summary>
+            Enforces the OData minimal API message-size limit before subsequent middleware reads the request body.
+            </summary>
+            <remarks>
+            Register immediately after <c>UseRouting()</c> and before middleware that reads or buffers request bodies.
+            The selected endpoint's limit applies to POST, PUT, and PATCH requests without raising a stricter server limit.
+            Unknown-length bodies are limited as they are read when server enforcement is unavailable.
+            This middleware cannot protect body reads that occur before it, including reads before routing.
+            </remarks>
+            <param name="app">The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/> to use.</param>
+            <returns>The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/>.</returns>
+        </member>
         <member name="M:Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataBatching(Microsoft.AspNetCore.Builder.IApplicationBuilder)">
             <summary>
             Use OData batching middleware.
             </summary>
+            <remarks>
+            Register this middleware immediately before <c>UseRouting()</c>. Middleware that handles
+            requests based on their path and can terminate the pipeline should be registered before
+            <c>UseODataBatching()</c>, so rewritten batch sub-requests cannot reach it before endpoint
+            routing validates the selected endpoint.
+            </remarks>
             <param name="app">The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/> to use.</param>
             <returns>The <see cref="T:Microsoft.AspNetCore.Builder.IApplicationBuilder"/>.</returns>
         </member>
@@ -6730,9 +6767,9 @@
             <remarks>
             When <see cref="M:Microsoft.AspNetCore.OData.ODataMiniOptions.SetMaxReceivedMessageSize(System.Int64)"/> is called in <paramref name="setupAction"/>,
             the per-endpoint limit overrides the global default set in <c>AddOData</c>. This allows both tightening
-            and raising the limit per endpoint. On hosts without <see cref="T:Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature"/>
-            (non-Kestrel), the enforcement falls back to checking the Content-Length header; chunked requests
-            without Content-Length will not be enforced on those hosts.
+            and raising the limit per endpoint. The limit is applied before endpoint parameter binding.
+            When <see cref="T:Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature"/> cannot be updated, unknown-length bodies
+            are limited as they are read. Oversized requests are rejected with HTTP status 413.
             </remarks>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.ODataEndpointConventionBuilderExtensions.WithODataServices``1(``0,System.Action{Microsoft.Extensions.DependencyInjection.IServiceCollection})">
@@ -7005,6 +7042,14 @@
              <param name="maxTopValue">The maximum value of $top that a client can request.</param>
              <returns>The current <see cref="T:Microsoft.AspNetCore.OData.ODataMiniOptions"/> instance to enable further configuration.</returns>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.ODataMiniOptions.SetMaxSelectExpandNodeCount(System.Int32)">
+            <summary>
+            Sets the global maximum number of projection ($select and $expand) items allowed across the whole projection
+            tree of a single request. Set to 0 to disable the check. The default is 500.
+            </summary>
+            <param name="maxSelectExpandNodeCount">The maximum number of $select and $expand items.</param>
+            <returns>The current <see cref="T:Microsoft.AspNetCore.OData.ODataMiniOptions"/> instance to enable further configuration.</returns>
+        </member>
         <member name="T:Microsoft.AspNetCore.OData.ODataMvcBuilderExtensions">
             <summary>
             Provides extension methods to add OData services based on <see cref="T:Microsoft.Extensions.DependencyInjection.IMvcBuilder"/>.
@@ -7231,6 +7276,15 @@
              </summary>
              <param name="maxTopValue">The maximum value of $top that a client can request.</param>
              <returns>The current <see cref="T:Microsoft.AspNetCore.OData.ODataOptions"/> instance to enable fluent configuration.</returns>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.ODataOptions.SetMaxSelectExpandNodeCount(System.Int32)">
+            <summary>
+            Sets the global maximum number of projection ($select and $expand) items allowed across the whole projection
+            tree of a single request. Individual endpoints can override this value through
+            <c>EnableQueryAttribute.MaxSelectExpandNodeCount</c> or <c>ODataValidationSettings.MaxSelectExpandNodeCount</c>.
+            </summary>
+            <param name="maxSelectExpandNodeCount">The maximum number of $select and $expand items. Set to 0 to disable the check. The default is 500.</param>
+            <returns>The current <see cref="T:Microsoft.AspNetCore.OData.ODataOptions"/> instance to enable fluent configuration.</returns>
         </member>
         <member name="P:Microsoft.AspNetCore.OData.ODataOptions.MaxReceivedMessageSize">
             <summary>
@@ -7921,6 +7975,11 @@
               Looks up a localized string similar to The maximum number of bytes allowed to be read from the stream has been exceeded. After the last read operation, a total of {0} bytes has been read from the stream; however a maximum of {1} bytes is allowed..
             </summary>
         </member>
+        <member name="P:Microsoft.AspNetCore.OData.SRResources.MaxSelectExpandNodeCountExceeded">
+            <summary>
+              Looks up a localized string similar to The number of $select and $expand items in the request exceeds the maximum number allowed of &apos;{0}&apos;. To increase the limit, set the &apos;{1}&apos; property on EnableQueryAttribute or ODataValidationSettings..
+            </summary>
+        </member>
         <member name="P:Microsoft.AspNetCore.OData.SRResources.MissingNonODataContainer">
             <summary>
               Looks up a localized string similar to Cannot find the services container for the non-OData route. This can occur when using OData components on the non-OData route and is usually a configuration issue. Call EnableDependencyInjection() to enable OData components on non-OData routes. This may also occur when a request was mistakenly handled by the ASP.NET Core routing layer instead of the OData routing layer, for instance the URL does not include the OData route prefix configured via a call to MapODataServiceRoute()..
@@ -8154,6 +8213,11 @@
         <member name="P:Microsoft.AspNetCore.OData.SRResources.OrderByNodeCountExceeded">
             <summary>
               Looks up a localized string similar to The number of clauses in $orderby query option exceeded the maximum number allowed. The maximum number of $orderby clauses allowed is {0}..
+            </summary>
+        </member>
+        <member name="P:Microsoft.AspNetCore.OData.SRResources.ParameterAliasExpansionLimitExceeded">
+            <summary>
+              Looks up a localized string similar to The parameter alias expansion count exceeds the maximum allowed value of &apos;{0}&apos;..
             </summary>
         </member>
         <member name="P:Microsoft.AspNetCore.OData.SRResources.ParameterTemplateMustBeInCurlyBraces">
@@ -8877,32 +8941,9 @@
             Represent properties used in groupby and aggregate clauses to make them accessible in further clauses/transformations
             </summary>
             <remarks>
-            When we have $apply=groupby((Prop1,Prop2, Prop3))&amp;$orderby=Prop1, Prop2
-            We will have following expression in .GroupBy
-            $it => new AggregationPropertyContainer() {
-                Name = "Prop1", 
-                Value = $it.Prop1, // string
-                Next = new AggregationPropertyContainer() {
-                    Name = "Prop2",
-                    Value = $it.Prop2, // int
-                    Next = new LastInChain() {
-                        Name = "Prop3",
-                        Value = $it.Prop3
-                    }
-                }
-            }
-            when in $orderby (see AggregationBinder CollectProperties method)
-            Prop1 could be referenced as $it => (string)$it.Value
-            Prop2 could be referenced as $it => (int)$it.Next.Value
-            Prop3 could be referenced as $it => (int)$it.Next.Next.Value
-            Generic type for Value is used to avoid type casts for primitive types that are not supported in EF
-            
-            Also we have 4 use cases and base type have all required properties to support no cast usage. 
-            1. Primitive property with Next
-            2. Primitive property without Next
-            3. Nested property with Next
-            4. Nested property without Next
-            However, EF doesn't allow to set different properties for the same type in two places in an lambda-expression => using new type with just new name to workaround that issue
+            Properties form a balanced Next/Next1 tree. Root/Next/Next1 traversal preserves reverse input order.
+            Separate scalar and nested node types distinguish zero, one and two children because EF requires
+            the same initialized members whenever a CLR type appears more than once in a projection.
             </remarks>
         </member>
         <member name="T:Microsoft.AspNetCore.OData.Query.Container.IAggregationPropertyContainer`2">
@@ -9171,6 +9212,17 @@
             This class describes the default configurations to use during query composition.
             </summary>
         </member>
+        <member name="P:Microsoft.AspNetCore.OData.Query.DefaultQueryConfigurations.MaxSelectExpandNodeCount">
+            <summary>
+            Gets or sets the global maximum number of projection ($select and $expand) items allowed across the whole
+            projection tree of a single request, including items nested under an expanded navigation property and items
+            projected from a $compute alias.
+            </summary>
+            <remarks>
+            The default value is 500. Set to 0 to disable the check globally. Individual endpoints can override this value
+            through <c>EnableQueryAttribute.MaxSelectExpandNodeCount</c> or <c>ODataValidationSettings.MaxSelectExpandNodeCount</c>.
+            </remarks>
+        </member>
         <member name="T:Microsoft.AspNetCore.OData.Query.EnableQueryAttribute">
             <summary>
             This partial class defines the configuration on <see cref="T:Microsoft.AspNetCore.OData.Query.EnableQueryAttribute"/>.
@@ -9267,6 +9319,17 @@
             Gets or sets the maximum number of nodes inside the $filter syntax tree.
             </summary>
             <value>The default value is 100.</value>
+        </member>
+        <member name="P:Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.MaxSelectExpandNodeCount">
+            <summary>
+            Gets or sets the maximum number of projection ($select and $expand) items allowed across the whole
+            projection tree of a single request, including items nested under an expanded navigation property and
+            items projected from a $compute alias.
+            </summary>
+            <value>
+            The default value is 500. Set this property to 0 to disable the check. Setting this property overrides the
+            global limit configured through <c>ODataOptions.SetMaxSelectExpandNodeCount</c> for this endpoint.
+            </value>
         </member>
         <member name="P:Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.PageSize">
             <summary>
@@ -10693,13 +10756,14 @@
             <param name="context">The query binder context.</param>
             <returns>The LINQ <see cref="T:System.Linq.Expressions.Expression"/> created.</returns>
         </member>
-        <member name="M:Microsoft.AspNetCore.OData.Query.Expressions.QueryBinder.CreateDynamicPropertyAccessExpression(System.Linq.Expressions.Expression,System.String,Microsoft.AspNetCore.OData.Query.Expressions.QueryBinderContext)">
+        <member name="M:Microsoft.AspNetCore.OData.Query.Expressions.QueryBinder.CreateDynamicPropertyAccessExpression(System.Linq.Expressions.Expression,System.String,Microsoft.AspNetCore.OData.Query.Expressions.QueryBinderContext,System.Linq.Expressions.Expression)">
             <summary>
             Creates an expression for retrieving a dynamic property from the container property.
             </summary>
             <param name="containerPropertyAccessExpr">The container property access expression.</param>
             <param name="propertyName">The dynamic property name.</param>
             <param name="context">The query binder context.</param>
+            <param name="source">The optional source to guard before accessing its container.</param>
             <returns>The LINQ <see cref="T:System.Linq.Expressions.Expression"/> created.</returns>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.Expressions.QueryBinder.BindNestedDynamicPropertyAccessExpression(Microsoft.OData.UriParser.SingleValueOpenPropertyAccessNode,Microsoft.AspNetCore.OData.Query.Expressions.QueryBinderContext)">
@@ -14223,6 +14287,19 @@
             </summary>
             <remarks>To disable the maximum expansion depth check, set this property to 0.</remarks>
         </member>
+        <member name="P:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings.MaxSelectExpandNodeCount">
+            <summary>
+            Gets or sets the maximum number of projection ($select and $expand) items allowed across the whole
+            projection tree of a single request, including items nested under an expanded navigation property and
+            items projected from a $compute alias.
+            </summary>
+            <remarks>
+            When <c>null</c> (the default), the effective limit is inherited from the global default configured through
+            <c>ODataOptions.SetMaxSelectExpandNodeCount</c> (500 unless changed). Set this property to a positive value to
+            override the global limit for a specific endpoint, or to 0 to disable the check; a request that exceeds the
+            effective bound is rejected before its projection is built.
+            </remarks>
+        </member>
         <member name="T:Microsoft.AspNetCore.OData.Query.Validator.OrderByQueryValidator">
             <summary>
             Represents a validator used to validate an <see cref="T:Microsoft.AspNetCore.OData.Query.OrderByQueryOption"/> based on the <see cref="T:Microsoft.AspNetCore.OData.Query.Validator.ODataValidationSettings"/>.
@@ -14598,6 +14675,15 @@
             <param name="selectExpandClause">The $select and $expand clause.</param>
             <param name="validatorContext">The validator context.</param>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandQueryValidator.GetProjectionLevels(Microsoft.OData.UriParser.SelectItem,Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext)">
+            <summary>
+            Returns the number of times $levels repeats this item (1 when it is not a $levels $expand). Only $expand is levels-expanded.
+            $levels=max resolves to MaxExpansionDepth, and counted levels are capped at MaxExpansionDepth because the depth validator already rejects anything deeper.
+            </summary>
+            <param name="selectItem">The select item to evaluate.</param>
+            <param name="validatorContext">The validator context.</param>
+            <returns>The number of times $levels repeats this item.</returns>
+        </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandQueryValidator.ValidateExpandedNavigationSelectItem(Microsoft.OData.UriParser.ExpandedNavigationSelectItem,Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext)">
             <summary>
             Validates one $expand. For example, ~/Customers?$expand=Nav($expand=subNav;$select=Prop;$top=2)
@@ -14712,6 +14798,25 @@
             The metadata context for $select and $expand validator.
             </summary>
         </member>
+        <member name="F:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext._selectExpandNodeCount">
+            <summary>
+            The running count of projection ($select and $expand) items visited across the whole tree. The counter is a StrongBox so it can be shared by
+            reference through Clone, letting every level of the projection tree contribute to a single total. A null counter means the check is disabled.
+            </summary>
+        </member>
+        <member name="F:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext._maxSelectExpandNodeCount">
+            <summary>
+            The effective maximum number of projection items allowed for the request. A non-positive maximum disables the check.
+            </summary>
+        </member>
+        <member name="F:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext._projectionWeight">
+            <summary>
+            The weight of each projection item counted at this level; that is, how many materialized items a single count
+            represents. Defaults to 1 (the multiplicative identity, so an item counts once). Descending through a $levels
+            expansion scales it, because $levels replicates the $expand node and its subtree once per level. Copied by value
+            in Clone, so each level keeps its own weight while the running count stays shared by reference.
+            </summary>
+        </member>
         <member name="P:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.SelectExpand">
             <summary>
             The top level $select and $expand query option.
@@ -14722,6 +14827,41 @@
             The remaining depth on property.
             It's weird logic in current implementation. Need to improve it later.
             </summary>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.InitializeSelectExpandNodeCount(System.Int32)">
+            <summary>
+            Initializes the projection ($select and $expand) item counter from the effective maximum resolved for the
+            request, and resets the per-level weight to its baseline of 1. A non-positive maximum disables the check. This
+            is called once on the root context; contexts produced by <see cref="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.Clone"/> share the same counter so the
+            whole projection tree is counted together.
+            </summary>
+            <param name="maxSelectExpandNodeCount">The effective maximum number of projection items allowed.</param>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.IncrementSelectExpandNodeCount">
+            <summary>
+            Adds the current projection weight to the running count of projection ($select and $expand) items and throws
+            when the total would exceed the effective maximum. The weight is 1 for an ordinary item but greater under a
+            $levels expansion, so a single call can account for several materialized items. The comparison is performed in
+            a widening type so the addition cannot overflow, and the whole method is a no-op when the check is disabled (a
+            non-positive maximum).
+            </summary>
+            <exception cref="T:Microsoft.OData.ODataException">Thrown when the number of projection items exceeds the maximum.</exception>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.WithProjectionWeightForLevels(System.Int64)">
+            <summary>
+            Returns a context whose projection weight accounts for <paramref name="levels"/> copies of the items about to
+            be counted, so a $levels expansion is counted as though every level were written out explicitly.
+            </summary>
+            <param name="levels">
+            The number of $levels copies of the items about to be counted (from GetProjectionLevels). A value of 1 or less
+            means no scaling.
+            </param>
+            <returns>
+            The same context when no scaling is needed - the check is disabled, or there is at most one copy - so the
+            common path allocates nothing; otherwise a clone, so the sibling items counted through the original context
+            keep the current weight. The scaled weight is clamped to just past the maximum, so the count stays
+            overflow-safe while any excess still forces rejection on the next counted item.
+            </returns>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Query.Validator.SelectExpandValidatorContext.Clone">
             <summary>

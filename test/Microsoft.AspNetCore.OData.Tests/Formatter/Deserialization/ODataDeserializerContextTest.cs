@@ -6,17 +6,47 @@
 //------------------------------------------------------------------------------
 
 using System;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OData.Deltas;
 using Microsoft.AspNetCore.OData.Formatter;
 using Microsoft.AspNetCore.OData.Formatter.Deserialization;
 using Microsoft.AspNetCore.OData.Formatter.Value;
 using Microsoft.AspNetCore.OData.Tests.Models;
+using Microsoft.OData.Edm;
+using Microsoft.OData.UriParser;
 using Xunit;
 
 namespace Microsoft.AspNetCore.OData.Tests.Formatter.Deserialization;
 
 public class ODataDeserializerContextTest
 {
+    [Fact]
+    public void CloneWithoutType_PreservesSharedContextButNotRootUpdateState()
+    {
+        var context = new ODataDeserializerContext
+        {
+            ResourceType = typeof(Delta<Customer>),
+            ResourceEdmType = new EdmEntityTypeReference(new EdmEntityType("Tests", "Customer"), false),
+            Path = new ODataPath(),
+            Model = new EdmModel(),
+            Request = new DefaultHttpContext().Request,
+            TimeZone = TimeZoneInfo.Utc,
+            IgnoreEntityKeys = true
+        };
+
+        var clone = context.CloneWithoutType();
+
+        Assert.Same(context.Path, clone.Path);
+        Assert.Same(context.Model, clone.Model);
+        Assert.Same(context.Request, clone.Request);
+        Assert.Same(context.TimeZone, clone.TimeZone);
+        Assert.Null(clone.ResourceType);
+        Assert.Null(clone.ResourceEdmType);
+        Assert.False(clone.IgnoreEntityKeys);
+        Assert.False(new ODataDeserializerContext { Request = context.Request }.IgnoreEntityKeys);
+        Assert.True(context.IgnoreEntityKeys);
+    }
+
     [Theory]
     [InlineData(typeof(Delta), false)]
     [InlineData(typeof(int), false)]
