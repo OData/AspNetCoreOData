@@ -1,8 +1,52 @@
 <Project>
   <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <ODataLibPackageVersion>7.21.6</ODataLibPackageVersion>
     <ODataLibPackageDependency>[$(ODataLibPackageVersion), 8.0.0)</ODataLibPackageDependency>
     <ODataModelBuilderPackageVersion>1.0.9</ODataModelBuilderPackageVersion>
     <ODataModelBuilderPackageDependency>[$(ODataModelBuilderPackageVersion), 2.0.0)</ODataModelBuilderPackageDependency>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="coverlet.collector" Version="3.1.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="5.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="3.1.7" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="3.1.7" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.FxCopAnalyzers" Version="2.9.8" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="3.3.2" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="6.0.8" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="6.0.8" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Proxies" Version="6.0.8" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="6.0.8" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="6.0.8" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.0.0" />
+    <PackageVersion Include="Microsoft.OData.Core" Version="$(ODataLibPackageVersion)" />
+    <PackageVersion Include="Microsoft.OData.Edm" Version="$(ODataLibPackageVersion)" />
+    <PackageVersion Include="Microsoft.Spatial" Version="$(ODataLibPackageVersion)" />
+    <PackageVersion Include="Microsoft.OData.ModelBuilder" Version="$(ODataModelBuilderPackageVersion)" />
+    <PackageVersion Include="Microsoft.OpenApi.OData" Version="1.0.6" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="1.0.0" />
+    <PackageVersion Include="Moq" Version="4.13.1" />
+    <PackageVersion Include="Swashbuckle.AspNetCore" Version="6.4.0" />
+    <PackageVersion Include="xunit" Version="2.4.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="2.4.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'netcoreapp3.1'">
+    <PackageVersion Update="Microsoft.EntityFrameworkCore" Version="3.1.7" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.InMemory" Version="3.1.7" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.Proxies" Version="3.1.7" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite" Version="3.1.7" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.SqlServer" Version="3.1.7" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageVersion Update="Microsoft.AspNetCore.Mvc.Testing" Version="6.0.8" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageVersion Update="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.8" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore" Version="8.0.8" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.InMemory" Version="8.0.8" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.Proxies" Version="8.0.8" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.8" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.8" />
+  </ItemGroup>
 </Project>
