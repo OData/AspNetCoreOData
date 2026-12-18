@@ -777,6 +777,9 @@ public class ODataQueryOptionTests
     [InlineData("note=\"maxpagesize=1\", maxpagesize=500")]
     [InlineData("note=\"maxpagesize=1\", odata.maxpagesize=500")]
     [InlineData("note=\"maxpagesize=1\"")]
+    [InlineData("notmaxpagesize=1")]
+    [InlineData("odata.maxpagesize=1, maxpagesize=500")]
+    [InlineData("maxpagesize=500, odata.maxpagesize=1")]
     public void ApplyTo_UsesActualPageSizePreference_IgnoringQuotedValues(string preferValue)
     {
         // Arrange
