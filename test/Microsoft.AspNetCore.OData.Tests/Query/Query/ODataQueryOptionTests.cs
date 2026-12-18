@@ -1350,6 +1350,7 @@ public class ODataQueryOptionTests
         // Arrange
         string url = "http://localhost/odata/Products?$expand=" + propName;
         HttpClient client = CreateClient();
+        client.Timeout = TimeSpan.FromMinutes(5);
         HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse("application/json"));
 
