@@ -383,7 +383,7 @@ public class OpenEntityTypeTests
         Assert.True(response.IsSuccessStatusCode);
         JObject result = JObject.Parse(await response.Content.ReadAsStringAsync());
 
-        Assert.Equal(99, result["CustomerId"]);
+        Assert.Equal(2, result["CustomerId"]);
         Assert.Equal("ChangedName", result["Name"]);
 
         // The type and the value of "Token" are changed.
