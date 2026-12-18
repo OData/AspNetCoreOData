@@ -45,6 +45,7 @@ public class DeltaKeyUpdateIdentityTests : WebApiTestBase<DeltaKeyUpdateIdentity
     [InlineData("PATCH", "{\"Identity\":\"\",\"Name\":\"Updated\",\"ParentId\":2}", "Updated", 2)]
     [InlineData("PATCH", "{\"@odata.type\":\"#DeltaKeyModel.DeltaKeyDerivedIdentity\",\"Identity\":\"other\",\"Name\":\"Updated\",\"ParentId\":2,\"Extra\":\"Derived\"}", "Updated", 2)]
     [InlineData("PUT", "{\"Identity\":\"other\",\"Name\":\"Updated\",\"ParentId\":2}", "Updated", 2)]
+    [InlineData("PUT", "{\"@odata.type\":\"#DeltaKeyModel.DeltaKeyDerivedIdentity\",\"Identity\":\"other\",\"Name\":\"Updated\",\"ParentId\":2,\"Extra\":\"Derived\"}", "Updated", 2)]
     [InlineData("PUT", "{\"Name\":\"Updated\",\"ParentId\":2}", "Updated", 2)]
     [InlineData("PUT", "{}", null, 0)]
     [InlineData("PATCH", "{}", "Original", 10)]
@@ -73,14 +74,18 @@ public class DeltaKeyUpdateIdentityTests : WebApiTestBase<DeltaKeyUpdateIdentity
     }
 
     [Theory]
-    [InlineData("{\"Identity\":\"other\",\"Label\":\"Dynamic\",\"Child\":{\"Id\":42,\"Name\":\"Nested\"}}", "4.0", "Dynamic")]
-    [InlineData("{\"Identity\":\"other\",\"Child\":{\"@odata.id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.0", null)]
-    [InlineData("{\"Identity\":\"other\",\"Child@odata.bind\":\"DeltaKeyIdentityChildren(42)\"}", "4.0", null)]
-    [InlineData("{\"Identity\":\"other\",\"Child\":{\"@id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.01", null)]
-    public async Task Patch_PreservesRelatedIdentityAndOpenProperties(string payload, string version, string expectedLabel)
+    [InlineData("PATCH", "{\"Identity\":\"other\",\"Label\":\"Dynamic\",\"Child\":{\"Id\":42,\"Name\":\"Nested\"}}", "4.0", "Dynamic")]
+    [InlineData("PATCH", "{\"Identity\":\"other\",\"Child\":{\"@odata.id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.0", null)]
+    [InlineData("PATCH", "{\"Identity\":\"other\",\"Child@odata.bind\":\"DeltaKeyIdentityChildren(42)\"}", "4.0", null)]
+    [InlineData("PATCH", "{\"Identity\":\"other\",\"Child\":{\"@id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.01", null)]
+    [InlineData("PUT", "{\"Identity\":\"other\",\"Label\":\"Dynamic\",\"Child\":{\"Id\":42,\"Name\":\"Nested\"}}", "4.0", "Dynamic")]
+    [InlineData("PUT", "{\"Identity\":\"other\",\"Child\":{\"@odata.id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.0", null)]
+    [InlineData("PUT", "{\"Identity\":\"other\",\"Child@odata.bind\":\"DeltaKeyIdentityChildren(42)\"}", "4.0", null)]
+    [InlineData("PUT", "{\"Identity\":\"other\",\"Child\":{\"@id\":\"DeltaKeyIdentityChildren(42)\"}}", "4.01", null)]
+    public async Task Update_PreservesRelatedIdentityAndOpenProperties(string method, string payload, string version, string expectedLabel)
     {
         using var client = CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Patch, "odata/DeltaKeyIdentities('original')");
+        using var request = new HttpRequestMessage(new HttpMethod(method), "odata/DeltaKeyIdentities('original')");
         request.Headers.Add("OData-Version", version);
         request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var response = await client.SendAsync(request);
@@ -146,8 +151,14 @@ public class DeltaKeyIdentitiesController : ODataController
             return BadRequest(ModelState);
         }
 
-        DeltaKeyIdentity target = new DeltaKeyIdentity { Code = key, Name = "Original", ParentId = 10 };
+        DeltaKeyIdentity target = delta.StructuredType == typeof(DeltaKeyDerivedIdentity) ? new DeltaKeyDerivedIdentity() : new DeltaKeyIdentity();
+        target.Code = key;
+        target.Name = "Original";
+        target.ParentId = 10;
         delta.Put(target);
-        return new JsonResult(new { target.Code, target.Name, target.ParentId, BackingCode = delta.GetInstance().Code, Changed = delta.GetChangedPropertyNames(), Updatable = delta.UpdatableProperties, Unchanged = delta.GetUnchangedPropertyNames() }, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = null });
+        delta.TryGetPropertyValue("Child", out object childValue);
+        Delta<DeltaKeyIdentityChild> child = childValue as Delta<DeltaKeyIdentityChild>;
+        target.Properties.TryGetValue("Label", out object label);
+        return new JsonResult(new { target.Code, target.Name, target.ParentId, BackingCode = delta.GetInstance().Code, Changed = delta.GetChangedPropertyNames(), Updatable = delta.UpdatableProperties, Unchanged = delta.GetUnchangedPropertyNames(), ChildId = child?.GetInstance().Id, ChildChanged = child?.GetChangedPropertyNames(), Label = label, Extra = (target as DeltaKeyDerivedIdentity)?.Extra }, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = null });
     }
 }

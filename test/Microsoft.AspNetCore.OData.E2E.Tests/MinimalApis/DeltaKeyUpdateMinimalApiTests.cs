@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -71,8 +72,12 @@ public class DeltaKeyUpdateMinimalApiTests : IClassFixture<MinimalTestFixture<De
 
         app.MapPatch("customers", (DeltaSet<DeltaKeyMiniCustomer> delta) =>
         {
-            var customer = Assert.IsType<Delta<DeltaKeyMiniCustomer>>(Assert.Single(delta));
-            return Microsoft.AspNetCore.Http.Results.Json(new { customer.GetInstance().Id, Changed = customer.GetChangedPropertyNames() }, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = null });
+            var customers = delta.Select(item =>
+            {
+                var customer = Assert.IsType<Delta<DeltaKeyMiniCustomer>>(item);
+                return new { customer.GetInstance().Id, Changed = customer.GetChangedPropertyNames() };
+            });
+            return Microsoft.AspNetCore.Http.Results.Json(customers, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = null });
         }).WithODataModel(model).WithODataVersion(Microsoft.OData.ODataVersion.V401).WithODataBaseAddressFactory(_ => new Uri("http://localhost/"))
             .WithODataPathFactory((context, type) => ODataMiniMetadata.DefaultPathFactory(context, typeof(DeltaKeyMiniCustomer)));
     }
@@ -133,18 +138,19 @@ public class DeltaKeyUpdateMinimalApiTests : IClassFixture<MinimalTestFixture<De
     }
 
     [Theory]
-    [InlineData("{\"@context\":\"http://localhost/$metadata#Customers/$delta\",\"value\":[{\"Id\":42,\"Name\":\"Child\"}]}")]
-    [InlineData("{\"@context\":\"http://localhost/$metadata#Customers/$delta\",\"value\":[{\"@odata.id\":\"Customers(42)\",\"Name\":\"Child\"}]}")]
-    public async Task CollectionDelta_RetainsItemIdentity(string payload)
+    [InlineData("{\"@context\":\"http://localhost/$metadata#Customers/$delta\",\"value\":[{\"Id\":42,\"Name\":\"Child\"}]}", new[] { 42 })]
+    [InlineData("{\"@context\":\"http://localhost/$metadata#Customers/$delta\",\"value\":[{\"@odata.id\":\"Customers(42)\",\"Name\":\"Child\"}]}", new[] { 42 })]
+    [InlineData("{\"@context\":\"http://localhost/$metadata#Customers/$delta\",\"value\":[{\"Id\":42,\"Name\":\"First\"},{\"@odata.id\":\"Customers(43)\",\"Name\":\"Second\"}]}", new[] { 42, 43 })]
+    public async Task CollectionDelta_RetainsItemIdentity(string payload, int[] expectedIds)
     {
         using var client = _fixture.CreateClient();
         using var body = new StringContent(payload, Encoding.UTF8, "application/json");
         using var response = await client.PatchAsync("customers", body);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.OK, content);
-        var result = JObject.Parse(content);
-        Assert.Equal(42, (int)result["Id"]);
-        Assert.Contains("Id", result["Changed"].Values<string>());
+        var results = JArray.Parse(content);
+        Assert.Equal(expectedIds, results.Select(result => (int)result["Id"]));
+        Assert.All(results, result => Assert.Contains("Id", result["Changed"].Values<string>()));
     }
 }
 

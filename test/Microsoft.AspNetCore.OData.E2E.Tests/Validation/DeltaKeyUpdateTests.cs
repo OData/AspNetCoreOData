@@ -57,6 +57,8 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
     [InlineData("DeltaKeyCustomers", "{\"Id\":2,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyCustomers", "{\"Id\":3,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyCustomers", "{\"Id\":0,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
+    [InlineData("DeltaKeyCustomers", "{\"Id\":-2147483648,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
+    [InlineData("DeltaKeyCustomers", "{\"Id\":2147483647,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyCustomers", "{\"Id\":2}", "Original", 10)]
     [InlineData("DeltaKeyCustomers", "{\"@odata.id\":\"DeltaKeyCustomers(2)\",\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyCustomers", "{\"@odata.id\":\"http://localhost/odata/DeltaKeyCustomers(2)\",\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
@@ -68,6 +70,8 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
     [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":3,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":0,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
+    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":-2147483648,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
+    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2147483647,\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2}", "Original", 10)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"@odata.id\":\"DeltaKeyDetachedCustomers(2)\",\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"@odata.id\":\"http://localhost/odata/DeltaKeyDetachedCustomers(2)\",\"Name\":\"Updated\",\"Price\":15}", "Updated", 15)]
@@ -164,10 +168,14 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
     [Theory]
     [InlineData("DeltaKeyCustomers", "{\"Id\":2,\"Name\":\"Replaced\"}", "Replaced")]
     [InlineData("DeltaKeyCustomers", "{\"Id\":1,\"Name\":\"Replaced\"}", "Replaced")]
+    [InlineData("DeltaKeyCustomers", "{\"Id\":-2147483648,\"Name\":\"Replaced\"}", "Replaced")]
+    [InlineData("DeltaKeyCustomers", "{\"Id\":2147483647,\"Name\":\"Replaced\"}", "Replaced")]
     [InlineData("DeltaKeyCustomers", "{\"Name\":\"Replaced\"}", "Replaced")]
     [InlineData("DeltaKeyCustomers", "{\"Id\":2}", null)]
     [InlineData("DeltaKeyCustomers", "{}", null)]
     [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2,\"Name\":\"Replaced\"}", "Replaced")]
+    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":-2147483648,\"Name\":\"Replaced\"}", "Replaced")]
+    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2147483647,\"Name\":\"Replaced\"}", "Replaced")]
     [InlineData("DeltaKeyDetachedCustomers", "{\"Name\":\"Replaced\"}", "Replaced")]
     [InlineData("DeltaKeyDetachedCustomers", "{}", null)]
     [InlineData("DeltaKeyTrackedCustomers", "{\"Id\":2,\"Name\":\"Replaced\"}", "Replaced")]
@@ -265,25 +273,43 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
     }
 
     [Theory]
-    [InlineData("DeltaKeyCustomers", "")]
-    [InlineData("DeltaKeyCustomers", "null")]
-    [InlineData("DeltaKeyCustomers", "{\"Id\":null}")]
-    [InlineData("DeltaKeyCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
-    [InlineData("DeltaKeyCustomers", "{\"Id\":2,")]
-    [InlineData("DeltaKeyCustomers", "{\"Unknown\":\"value\"}")]
-    [InlineData("DeltaKeyDetachedCustomers", "")]
-    [InlineData("DeltaKeyDetachedCustomers", "null")]
-    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":null}")]
-    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
-    [InlineData("DeltaKeyDetachedCustomers", "{\"Id\":2,")]
-    [InlineData("DeltaKeyTrackedCustomers", "{\"Id\":null}")]
-    public async Task Patch_InvalidPayloadDoesNotChangeStoredEntities(string entitySet, string payload)
+    [InlineData("PATCH", "DeltaKeyCustomers", "")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "null")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Id\":null}")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Id\":2,")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Unknown\":\"value\"}")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Id\":2147483648}")]
+    [InlineData("PATCH", "DeltaKeyCustomers", "{\"Id\":-2147483649}")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers", "")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers", "null")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers", "{\"Id\":null}")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers", "{\"Id\":2,")]
+    [InlineData("PATCH", "DeltaKeyTrackedCustomers", "{\"Id\":null}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "")]
+    [InlineData("PUT", "DeltaKeyCustomers", "null")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":null}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":2,")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Unknown\":\"value\"}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":2147483648}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":-2147483649}")]
+    [InlineData("PUT", "DeltaKeyCustomers", "{\"Id\":2,\"Price\":\"not-a-number\"}")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers", "")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers", "null")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers", "{\"Id\":null}")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers", "{\"Id\":\"not-a-number\",\"Name\":\"Updated\"}")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers", "{\"Id\":2,")]
+    [InlineData("PUT", "DeltaKeyTrackedCustomers", "{\"Id\":null}")]
+    [InlineData("PUT", "DeltaKeyTrackedCustomers", "{\"Id\":2,\"Price\":\"not-a-number\"}")]
+    public async Task Update_InvalidPayloadDoesNotChangeStoredEntities(string method, string entitySet, string payload)
     {
         using var client = CreateClient();
         using var reset = await client.PostAsync("delta-key-updates/reset", null);
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
 
-        using var request = new HttpRequestMessage(HttpMethod.Patch, $"odata/{entitySet}(1)");
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"odata/{entitySet}(1)");
         request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var response = await client.SendAsync(request);
         var content = await response.Content.ReadAsStringAsync();
@@ -301,6 +327,36 @@ public class DeltaKeyUpdateTests : WebApiTestBase<DeltaKeyUpdateTests>
         Assert.True(otherResponse.StatusCode == HttpStatusCode.OK, otherContent);
         var other = JObject.Parse(otherContent);
         Assert.Equal(2, (int)other["Id"]);
+        Assert.Equal("Other", (string)other["Name"]);
+        Assert.Equal(20, (int)other["Price"]);
+    }
+
+    [Theory]
+    [InlineData("PATCH", "DeltaKeyCustomers")]
+    [InlineData("PUT", "DeltaKeyCustomers")]
+    [InlineData("PATCH", "DeltaKeyDetachedCustomers")]
+    [InlineData("PUT", "DeltaKeyDetachedCustomers")]
+    [InlineData("PATCH", "DeltaKeyTrackedCustomers")]
+    [InlineData("PUT", "DeltaKeyTrackedCustomers")]
+    public async Task Update_MissingRouteEntityDoesNotSelectPayloadIdentity(string method, string entitySet)
+    {
+        using var client = CreateClient();
+        using var reset = await client.PostAsync("delta-key-updates/reset", null);
+        Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"odata/{entitySet}(3)");
+        request.Content = new StringContent("{\"Id\":2,\"Name\":\"Updated\",\"Price\":15}", Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.NotFound, content);
+        using var collectionResponse = await client.GetAsync($"odata/{entitySet}");
+        Assert.Equal(HttpStatusCode.OK, collectionResponse.StatusCode);
+        var customers = (JArray)JObject.Parse(await collectionResponse.Content.ReadAsStringAsync())["value"];
+        Assert.Equal(2, customers.Count);
+        var original = Assert.Single(customers.Where(customer => (int)customer["Id"] == 1));
+        Assert.Equal("Original", (string)original["Name"]);
+        Assert.Equal(10, (int)original["Price"]);
+        var other = Assert.Single(customers.Where(customer => (int)customer["Id"] == 2));
         Assert.Equal("Other", (string)other["Name"]);
         Assert.Equal(20, (int)other["Price"]);
     }

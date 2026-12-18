@@ -1716,6 +1716,60 @@ public class ODataResourceDeserializerTests
     }
 
     [Theory]
+    [InlineData("PATCH")]
+    [InlineData("PUT")]
+    public async Task ReadAsync_EntityDeltaPreservesIdentityAcrossMultipleNestedLevels(string method)
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<DeltaKeyNestedEntity>("Nodes");
+        var model = builder.GetEdmModel();
+        var request = RequestFactory.Create(method, "http://localhost/odata/Nodes(1)", options => options.AddRouteComponents("odata", model));
+        request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"Id\":2,\"Name\":\"Root\",\"Child\":{\"Id\":42,\"Name\":\"Child\",\"Child\":{\"Id\":43,\"Name\":\"Grandchild\",\"Children\":[{\"Id\":44,\"Name\":\"First\"},{\"Id\":45,\"Name\":\"Second\"}]}}}"));
+        request.ContentType = "application/json";
+        request.Headers.Append("OData-Version", "4.0");
+        var context = new ODataDeserializerContext
+        {
+            Model = model,
+            Path = new ODataPath(new EntitySetSegment(model.EntityContainer.FindEntitySet("Nodes"))),
+            ResourceType = typeof(Delta<DeltaKeyNestedEntity>),
+            Request = request
+        };
+        using var reader = new ODataMessageReader(new HttpRequestODataMessage(request), new ODataMessageReaderSettings(), model);
+        var deserializer = new ODataResourceDeserializer(_deserializerProvider);
+
+        var delta = Assert.IsType<Delta<DeltaKeyNestedEntity>>(await deserializer.ReadAsync(reader, typeof(Delta<DeltaKeyNestedEntity>), context));
+        Assert.DoesNotContain("Id", delta.UpdatableProperties);
+        Assert.DoesNotContain("Id", delta.GetChangedPropertyNames());
+        Assert.Equal(0, delta.GetInstance().Id);
+        Assert.True(delta.TryGetPropertyValue("Child", out var childValue));
+        var child = Assert.IsType<Delta<DeltaKeyNestedEntity>>(childValue);
+        Assert.Contains("Id", child.GetChangedPropertyNames());
+        Assert.Equal(42, child.GetInstance().Id);
+        Assert.True(child.TryGetPropertyValue("Child", out var grandchildValue));
+        var grandchild = Assert.IsType<Delta<DeltaKeyNestedEntity>>(grandchildValue);
+        Assert.Contains("Id", grandchild.GetChangedPropertyNames());
+        Assert.Equal(43, grandchild.GetInstance().Id);
+        var target = new DeltaKeyNestedEntity { Id = 1 };
+        if (method == "PUT")
+        {
+            delta.Put(target);
+        }
+        else
+        {
+            delta.Patch(target);
+        }
+
+        Assert.Equal(1, target.Id);
+        Assert.Equal("Root", target.Name);
+        Assert.Equal(42, target.Child.Id);
+        Assert.Equal("Child", target.Child.Name);
+        Assert.Equal(43, target.Child.Child.Id);
+        Assert.Equal("Grandchild", target.Child.Child.Name);
+        Assert.Equal(new[] { 44, 45 }, target.Child.Child.Children.Select(item => item.Id));
+        Assert.Equal(new[] { "First", "Second" }, target.Child.Child.Children.Select(item => item.Name));
+    }
+
+    [Theory]
     [InlineData("PATCH", "POST")]
     [InlineData("PUT", "GET")]
     [InlineData("POST", "PATCH")]
@@ -1814,6 +1868,17 @@ public class ODataResourceDeserializerTests
         public int Id { get; set; }
 
         public string Name { get; set; }
+    }
+
+    public class DeltaKeyNestedEntity
+    {
+        public int Id { get; set; }
+
+        public string Name { get; set; }
+
+        public DeltaKeyNestedEntity Child { get; set; }
+
+        public IList<DeltaKeyNestedEntity> Children { get; set; }
     }
 
     private static ODataMessageReader GetODataMessageReader(IODataRequestMessage oDataRequestMessage, IEdmModel edmModel)

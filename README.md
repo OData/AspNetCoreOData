@@ -190,6 +190,16 @@ Visual Studio 2022 is required to build the source project in order to support t
 ### 2. One-click build and test script in command line
 Coming soon.
 
+For a focused check of Delta key updates and open-entity compatibility before pushing, run:
+
+```powershell
+.\tool\TestDeltaKeyRegressions.ps1
+```
+
+The script runs the relevant unit and MVC/minimal API E2E tests sequentially and stops on failure. Use `-Suite Unit` or `-Suite E2E` to run one group, `-Configuration Release` to match CI, and `-NoBuild` to reuse current test binaries. After restoring dependencies, `-NoRestore` avoids another restore. Test results are saved under `TestResults\DeltaKeyRegressions`.
+
+The rolling PR pipeline runs these checks immediately after their test projects build, before the full suites. They supplement rather than replace the full unit and E2E runs.
+
 ### 3. Debug
 
 The symbol package is uploaded to nuget symbol server. 

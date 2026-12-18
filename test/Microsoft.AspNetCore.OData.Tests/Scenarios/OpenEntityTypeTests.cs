@@ -357,12 +357,15 @@ public class OpenEntityTypeTests
         Assert.True(response.IsSuccessStatusCode);
     }
 
-    [Fact]
-    public async Task Patch_OpenEntityType()
+    [Theory]
+    [InlineData("\"CustomerId\":99,")]
+    [InlineData("\"CustomerId\":2,")]
+    [InlineData("")]
+    public async Task Patch_OpenEntityType(string keyProperty)
     {
         // Arrange
-        const string Payload = "{" +
-          "\"CustomerId\":99,\"Name\":\"ChangedName\"," +
+        string Payload = "{" + keyProperty +
+          "\"Name\":\"ChangedName\"," +
           "\"Token@odata.type\":\"#DateTimeOffset\",\"Token\":\"2014-01-01T00:00:00Z\"," +
           "\"DoubleList@odata.type\":\"#Collection(Double)\"," +
           "\"DoubleList\":[5.5, 4.4, 3.3]" +
@@ -383,7 +386,8 @@ public class OpenEntityTypeTests
         Assert.True(response.IsSuccessStatusCode);
         JObject result = JObject.Parse(await response.Content.ReadAsStringAsync());
 
-        Assert.Equal(2, result["CustomerId"]);
+        Assert.Equal(2, (int)result["CustomerId"]);
+        Assert.Equal("http://localhost/odata/SimpleOpenCustomers(2)", (string)result["@odata.id"]);
         Assert.Equal("ChangedName", result["Name"]);
 
         // The type and the value of "Token" are changed.
