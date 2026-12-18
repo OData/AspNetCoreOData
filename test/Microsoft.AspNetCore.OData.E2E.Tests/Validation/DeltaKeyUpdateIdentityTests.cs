@@ -35,6 +35,7 @@ public class DeltaKeyUpdateIdentityTests : WebApiTestBase<DeltaKeyUpdateIdentity
         entity.Property(item => item.Code).Name = "Identity";
         builder.EntityType<DeltaKeyDerivedIdentity>().DerivesFrom<DeltaKeyIdentity>();
         builder.EntitySet<DeltaKeyIdentityChild>("DeltaKeyIdentityChildren");
+        builder.EntitySet<DeltaKeyIdentityOther>("DeltaKeyIdentityOthers").EntityType.HasKey(item => item.ParentId);
         services.ConfigureControllers(typeof(DeltaKeyIdentitiesController));
         services.AddControllers().AddOData(options => options.AddRouteComponents("odata", builder.GetEdmModel(), Microsoft.OData.ODataVersion.V401, null));
     }
@@ -97,6 +98,26 @@ public class DeltaKeyUpdateIdentityTests : WebApiTestBase<DeltaKeyUpdateIdentity
         Assert.Equal(expectedLabel, (string)result["Label"]);
         Assert.Contains("Id", result["ChildChanged"].Values<string>());
     }
+
+    [Theory]
+    [InlineData("PATCH")]
+    [InlineData("PUT")]
+    public async Task Update_RootIdentityDoesNotPopulateWritablePropertyFromAnotherEntitySet(string method)
+    {
+        using var client = CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), "odata/DeltaKeyIdentities('original')");
+        request.Content = new StringContent("{\"@odata.id\":\"DeltaKeyIdentityOthers(42)\",\"Name\":\"Updated\"}", Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+
+        Assert.True(response.StatusCode == HttpStatusCode.OK, content);
+        var result = JObject.Parse(content);
+        Assert.Equal("original", (string)result["Code"]);
+        Assert.Equal("Updated", (string)result["Name"]);
+        Assert.Equal(method == "PUT" ? 0 : 10, (int)result["ParentId"]);
+        Assert.DoesNotContain("ParentId", result["Changed"].Values<string>());
+        Assert.DoesNotContain("Code", result["Changed"].Values<string>());
+    }
 }
 
 public class DeltaKeyIdentity
@@ -122,6 +143,11 @@ public class DeltaKeyIdentityChild
     public int Id { get; set; }
 
     public string Name { get; set; }
+}
+
+public class DeltaKeyIdentityOther
+{
+    public int ParentId { get; set; }
 }
 
 public class DeltaKeyIdentitiesController : ODataController

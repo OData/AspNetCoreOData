@@ -17,6 +17,7 @@ using System.Xml;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OData.Deltas;
 using Microsoft.AspNetCore.OData.Edm;
+using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.AspNetCore.OData.Formatter;
 using Microsoft.AspNetCore.OData.Formatter.Deserialization;
 using Microsoft.AspNetCore.OData.Formatter.Value;
@@ -1633,6 +1634,158 @@ public class ODataResourceDeserializerTests
     }
 
     [Theory]
+    [InlineData("PATCH", "{\"Id\":2,\"KeyAlias\":3,\"Name\":\"Updated\"}")]
+    [InlineData("PUT", "{\"Id\":2,\"KeyAlias\":3,\"Name\":\"Updated\"}")]
+    [InlineData("PUT", "{\"Name\":\"Updated\"}")]
+    public async Task ReadAsync_EntityDeltaExcludesAllMappedKeyOccurrences(string method, string payload)
+    {
+        var model = new EdmModel();
+        var entity = new EdmEntityType("Test", "DuplicateKey");
+        var key = entity.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false);
+        entity.AddKeys(key);
+        var alias = entity.AddStructuralProperty("KeyAlias", EdmPrimitiveTypeKind.Int32, false);
+        entity.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        model.AddElement(entity);
+        var container = new EdmEntityContainer("Test", "Container");
+        var entitySet = container.AddEntitySet("DuplicateKeys", entity);
+        model.AddElement(container);
+        model.SetAnnotationValue(entity, new ClrTypeAnnotation(typeof(DeltaKeyDuplicateMapping)));
+        model.SetAnnotationValue(alias, new ClrPropertyInfoAnnotation(typeof(DeltaKeyDuplicateMapping).GetProperty("Id")));
+        var request = RequestFactory.Create(method, "http://localhost/odata/DuplicateKeys(1)", options => options.AddRouteComponents("odata", model));
+        request.Body = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        request.ContentType = "application/json";
+        request.Headers.Append("OData-Version", "4.0");
+        var context = new ODataDeserializerContext { Model = model, Path = new ODataPath(new EntitySetSegment(entitySet)), ResourceType = typeof(Delta<DeltaKeyDuplicateMapping>), Request = request };
+        var deserializer = new ODataResourceDeserializer(_deserializerProvider);
+        using var reader = new ODataMessageReader(new HttpRequestODataMessage(request), new ODataMessageReaderSettings(), model);
+
+        var delta = Assert.IsType<Delta<DeltaKeyDuplicateMapping>>(await deserializer.ReadAsync(reader, typeof(Delta<DeltaKeyDuplicateMapping>), context));
+        var target = new DeltaKeyDuplicateMapping { Id = 1, Name = "Original" };
+        if (method == "PUT") { delta.Put(target); } else { delta.Patch(target); }
+
+        Assert.Equal(2, model.GetAllProperties(entity).Count(property => property == "Id"));
+        Assert.DoesNotContain("Id", delta.UpdatableProperties);
+        Assert.DoesNotContain("Id", delta.GetChangedPropertyNames());
+        Assert.DoesNotContain("Id", delta.GetUnchangedPropertyNames());
+        Assert.Equal(0, delta.GetInstance().Id);
+        Assert.Equal(1, target.Id);
+        Assert.Equal("Updated", target.Name);
+    }
+
+    [Theory]
+    [InlineData("PATCH", "{\"Id\":65536,\"Name\":\"Updated\"}", 0)]
+    [InlineData("PUT", "{\"Id\":65536,\"Name\":\"Updated\"}", 0)]
+    [InlineData("PATCH", "{\"Id\":2,\"Name\":\"Updated\"}", 0)]
+    [InlineData("PUT", "{\"Id\":2,\"Name\":\"Updated\"}", 0)]
+    [InlineData("POST", "{\"Id\":2,\"Name\":\"Updated\"}", 2)]
+    [InlineData("POST", "{\"Id\":65536,\"Name\":\"Updated\"}", -1)]
+    public async Task ReadAsync_EntityDeltaSkipsKeyConversionOnlyForRootUpdates(string method, string payload, int expectedBackingKey)
+    {
+        var model = new EdmModel();
+        var entity = new EdmEntityType("Test", "NarrowKey");
+        var key = entity.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false);
+        entity.AddKeys(key);
+        entity.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        model.AddElement(entity);
+        var container = new EdmEntityContainer("Test", "Container");
+        var entitySet = container.AddEntitySet("NarrowKeys", entity);
+        model.AddElement(container);
+        model.SetAnnotationValue(entity, new ClrTypeAnnotation(typeof(DeltaKeyNarrow)));
+        var request = RequestFactory.Create(method, "http://localhost/odata/NarrowKeys(1)", options => options.AddRouteComponents("odata", model));
+        request.Body = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        request.ContentType = "application/json";
+        request.Headers.Append("OData-Version", "4.0");
+        var context = new ODataDeserializerContext { Model = model, Path = new ODataPath(new EntitySetSegment(entitySet)), ResourceType = typeof(Delta<DeltaKeyNarrow>), Request = request };
+        var deserializer = new ODataResourceDeserializer(_deserializerProvider);
+        using var reader = new ODataMessageReader(new HttpRequestODataMessage(request), new ODataMessageReaderSettings(), model);
+
+        if (expectedBackingKey == -1)
+        {
+            await Assert.ThrowsAsync<System.ComponentModel.DataAnnotations.ValidationException>(() => deserializer.ReadAsync(reader, typeof(Delta<DeltaKeyNarrow>), context));
+            return;
+        }
+
+        var delta = Assert.IsType<Delta<DeltaKeyNarrow>>(await deserializer.ReadAsync(reader, typeof(Delta<DeltaKeyNarrow>), context));
+        Assert.Equal((ushort)expectedBackingKey, delta.GetInstance().Id);
+        Assert.Equal("Updated", delta.GetInstance().Name);
+        var target = new DeltaKeyNarrow { Id = 1, Name = "Original" };
+        if (method == "PUT") { delta.Put(target); } else { delta.Patch(target); }
+        Assert.Equal(method == "POST" ? (ushort)2 : (ushort)1, target.Id);
+    }
+
+    [Theory]
+    [InlineData("PATCH")]
+    [InlineData("PUT")]
+    public async Task ReadAsync_RootIdentityDoesNotExpandAnotherEntitySetKeyIntoWritableProperty(string method)
+    {
+        var model = new EdmModel();
+        var root = new EdmEntityType("Test", "Root");
+        var key = root.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false);
+        root.AddKeys(key);
+        root.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        root.AddStructuralProperty("OtherKey", EdmPrimitiveTypeKind.Int32);
+        model.AddElement(root);
+        var other = new EdmEntityType("Test", "Other");
+        var otherKey = other.AddStructuralProperty("OtherKey", EdmPrimitiveTypeKind.Int32, false);
+        other.AddKeys(otherKey);
+        model.AddElement(other);
+        var container = new EdmEntityContainer("Test", "Container");
+        var entitySet = container.AddEntitySet("Roots", root);
+        container.AddEntitySet("Others", other);
+        model.AddElement(container);
+        model.SetAnnotationValue(root, new ClrTypeAnnotation(typeof(DeltaKeyIdentityRoot)));
+        model.SetAnnotationValue(other, new ClrTypeAnnotation(typeof(DeltaKeyIdentityOther)));
+        var request = RequestFactory.Create(method, "http://localhost/odata/Roots(1)", options => options.AddRouteComponents("odata", model));
+        request.ODataFeature().RoutePrefix = "odata";
+        request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"@odata.id\":\"Others(42)\",\"Name\":\"Updated\"}"));
+        request.ContentType = "application/json";
+        request.Headers.Append("OData-Version", "4.0");
+        var context = new ODataDeserializerContext { Model = model, Path = new ODataPath(new EntitySetSegment(entitySet)), ResourceType = typeof(Delta<DeltaKeyIdentityRoot>), Request = request };
+        var deserializer = new ODataResourceDeserializer(_deserializerProvider);
+        using var reader = new ODataMessageReader(new HttpRequestODataMessage(request), new ODataMessageReaderSettings(), model);
+
+        var delta = Assert.IsType<Delta<DeltaKeyIdentityRoot>>(await deserializer.ReadAsync(reader, typeof(Delta<DeltaKeyIdentityRoot>), context));
+        var target = new DeltaKeyIdentityRoot { Id = 1, Name = "Original", OtherKey = 10 };
+        if (method == "PUT") { delta.Put(target); } else { delta.Patch(target); }
+
+        Assert.Equal(1, target.Id);
+        Assert.Equal("Updated", target.Name);
+        Assert.Equal(method == "PUT" ? 0 : 10, target.OtherKey);
+        Assert.DoesNotContain("OtherKey", delta.GetChangedPropertyNames());
+    }
+
+    [Fact]
+    public void ReadInline_NestedIdentityStillExpandsAnotherEntitySetKeyIntoWritableProperty()
+    {
+        var model = new EdmModel();
+        var root = new EdmEntityType("Test", "Root");
+        var key = root.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false);
+        root.AddKeys(key);
+        root.AddStructuralProperty("OtherKey", EdmPrimitiveTypeKind.Int32);
+        model.AddElement(root);
+        var other = new EdmEntityType("Test", "Other");
+        var otherKey = other.AddStructuralProperty("OtherKey", EdmPrimitiveTypeKind.Int32, false);
+        other.AddKeys(otherKey);
+        model.AddElement(other);
+        var container = new EdmEntityContainer("Test", "Container");
+        var entitySet = container.AddEntitySet("Roots", root);
+        container.AddEntitySet("Others", other);
+        model.AddElement(container);
+        model.SetAnnotationValue(root, new ClrTypeAnnotation(typeof(DeltaKeyIdentityRoot)));
+        model.SetAnnotationValue(other, new ClrTypeAnnotation(typeof(DeltaKeyIdentityOther)));
+        var request = RequestFactory.Create("PATCH", "http://localhost/odata/Roots(1)", options => options.AddRouteComponents("odata", model));
+        request.ODataFeature().RoutePrefix = "odata";
+        var context = new ODataDeserializerContext { Model = model, Path = new ODataPath(new EntitySetSegment(entitySet)), ResourceType = typeof(Delta<DeltaKeyIdentityRoot>), Request = request };
+        var wrapper = new ODataResourceWrapper(new ODataResource { Id = new Uri("http://localhost/odata/Others(42)"), Properties = Array.Empty<ODataProperty>() });
+        var deserializer = new ODataResourceDeserializer(_deserializerProvider);
+
+        var delta = Assert.IsType<Delta<DeltaKeyIdentityRoot>>(deserializer.ReadInline(wrapper, new EdmEntityTypeReference(root, false), context));
+
+        Assert.Contains("OtherKey", delta.GetChangedPropertyNames());
+        Assert.Equal(42, delta.GetInstance().OtherKey);
+    }
+
+    [Theory]
     [InlineData("clear")]
     [InlineData("remove-readd")]
     [InlineData("readd-key")]
@@ -2030,6 +2183,34 @@ xmlns:edmx=""http://docs.oasis-open.org/odata/ns/edmx"">
         public virtual Category Category { get; set; }
 
         public virtual Supplier Supplier { get; set; }
+    }
+
+    public class DeltaKeyDuplicateMapping
+    {
+        public int Id { get; set; }
+
+        public string Name { get; set; }
+    }
+
+    public class DeltaKeyNarrow
+    {
+        public ushort Id { get; set; }
+
+        public string Name { get; set; }
+    }
+
+    public class DeltaKeyIdentityRoot
+    {
+        public int Id { get; set; }
+
+        public string Name { get; set; }
+
+        public int OtherKey { get; set; }
+    }
+
+    public class DeltaKeyIdentityOther
+    {
+        public int OtherKey { get; set; }
     }
 
     public class Category

@@ -67,10 +67,14 @@ public partial class DeltaKeyUpdateTests
         var putLine = JObject.Parse("{\"Note\":\"Replaced line\"}");
         if (keys == "inferred")
         {
-            patch["@odata.id"] = $"{entitySet}(2)";
-            put["@odata.id"] = $"{entitySet}(1)";
-            patchLine["@odata.id"] = "DeltaKeyOrderLines(LineNo=2,OrderId=2)";
-            putLine["@odata.id"] = "DeltaKeyOrderLines(LineNo=1,OrderId=1)";
+            patch.AddFirst(new JProperty("@odata.id", $"{entitySet}(2)"));
+            put.AddFirst(new JProperty("@odata.id", $"{entitySet}(1)"));
+            patchLine.AddFirst(new JProperty("@odata.id", "DeltaKeyOrderLines(LineNo=2,OrderId=2)"));
+            putLine.AddFirst(new JProperty("@odata.id", "DeltaKeyOrderLines(LineNo=1,OrderId=1)"));
+            Assert.Equal("@odata.id", patch.Properties().First().Name);
+            Assert.Equal("@odata.id", put.Properties().First().Name);
+            Assert.Equal("@odata.id", patchLine.Properties().First().Name);
+            Assert.Equal("@odata.id", putLine.Properties().First().Name);
         }
         else if (keys != "omitted")
         {
