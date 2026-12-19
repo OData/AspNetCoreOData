@@ -33,7 +33,6 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
     public class FilterBinderTests
     {
         private const string NotTesting = "";
-        private const string UnquotedTypeCastError = "Unable to cast object of type 'Microsoft.OData.UriParser.SingleResourceCastNode' to type 'Microsoft.OData.UriParser.ConstantNode'.";
 
         private static Dictionary<Type, IEdmModel> _modelCache = new Dictionary<Type, IEdmModel>();
 
@@ -2545,12 +2544,13 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
 
         [Theory]
         [MemberData(nameof(CastToUnquotedComplexType))]
-        public void CastToUnquotedComplexType_Throws(string filter, bool rawCast, string sourceType)
+        public void CastToUnquotedComplexType_BindsOrRejectsIncompatibleType(string filter, bool canBind, string sourceType)
         {
-            if (rawCast)
+            if (canBind)
             {
-                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
-                Assert.Equal(UnquotedTypeCastError, error.Message);
+                var filters = BindFilterAndVerify<Product>(filter);
+                var model = new Product { SupplierAddress = new Address { City = "Redmond" } };
+                InvokeFiltersAndVerify(filters, model, (false, false));
             }
             else
             {
@@ -2616,12 +2616,13 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
 
         [Theory]
         [MemberData(nameof(CastToUnquotedEntityType))]
-        public void CastToUnquotedEntityType_Throws(string filter, bool rawCast, string expectedMessage)
+        public void CastToUnquotedEntityType_BindsOrRejectsIncompatibleType(string filter, bool canBind, string expectedMessage)
         {
-            if (rawCast)
+            if (canBind)
             {
-                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
-                Assert.Equal(UnquotedTypeCastError, error.Message);
+                var filters = BindFilterAndVerify<Product>(filter);
+                var model = new DerivedProduct { Category = new DerivedCategory() };
+                InvokeFiltersAndVerify<Product>(filters, model, (true, true));
             }
             else
             {
@@ -2793,12 +2794,13 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
         [InlineData("isof(null, Microsoft.AspNetCore.OData.Tests.Models.Address)", false, "<null>")]
         [InlineData("isof(SupplierAddress,Microsoft.AspNetCore.OData.Tests.Models.Address)", true, null)]
         [InlineData("isof(SupplierAddress, Microsoft.AspNetCore.OData.Tests.Models.Address)", true, null)]
-        public void IsOfUnquotedComplexType_Throws(string filter, bool rawCast, string sourceType)
+        public void IsOfUnquotedComplexType_BindsOrRejectsIncompatibleType(string filter, bool canBind, string sourceType)
         {
-            if (rawCast)
+            if (canBind)
             {
-                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
-                Assert.Equal(UnquotedTypeCastError, error.Message);
+                var filters = BindFilterAndVerify<Product>(filter);
+                var model = new Product { SupplierAddress = new Address { City = "Redmond" } };
+                InvokeFiltersAndVerify(filters, model, (true, true));
             }
             else
             {
@@ -2816,12 +2818,13 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
             "Encountered invalid type cast. 'Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory' is not assignable from '<null>'.")]
         [InlineData("isof(Category,Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", true, null)]
         [InlineData("isof(Category, Microsoft.AspNetCore.OData.Tests.Models.DerivedCategory)", true, null)]
-        public void IsOfUnquotedEntityType_Throws(string filter, bool rawCast, string expectedMessage)
+        public void IsOfUnquotedEntityType_BindsOrRejectsIncompatibleType(string filter, bool canBind, string expectedMessage)
         {
-            if (rawCast)
+            if (canBind)
             {
-                var error = Assert.Throws<InvalidCastException>(() => BindFilterAndVerify<Product>(filter));
-                Assert.Equal(UnquotedTypeCastError, error.Message);
+                var filters = BindFilterAndVerify<Product>(filter);
+                var model = new DerivedProduct { Category = new DerivedCategory() };
+                InvokeFiltersAndVerify<Product>(filters, model, (true, true));
             }
             else
             {

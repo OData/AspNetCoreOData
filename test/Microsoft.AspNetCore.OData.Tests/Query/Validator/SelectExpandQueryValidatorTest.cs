@@ -672,13 +672,18 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
         }
 
         [Fact]
-        public void ValidateSelectExpandQueryValidator_ReportsParserDepthLimitBeforeItemCount()
+        public void ValidateSelectExpandQueryValidator_EnforcesDefaultParserDepth()
         {
-            var option = new SelectExpandQueryOption(null, BuildNestedExpand(101), GetItemCountQueryContext());
+            SelectExpandQueryValidator validator = new SelectExpandQueryValidator();
+            string overLimitExpand = BuildNestedExpand(101);
+            string atLimitExpand = BuildNestedExpand(100);
 
-            var error = Assert.Throws<ODataException>(() => option.SelectExpandClause);
+            ExceptionAssert.Throws<ODataException>(
+                () => validator.Validate(new SelectExpandQueryOption(null, overLimitExpand, GetItemCountQueryContext()), new ODataValidationSettings { MaxExpansionDepth = 0 }),
+                "The result of parsing $expand was at least 101 items deep, but the maximum allowed is 100.");
 
-            Assert.Equal("The result of parsing $expand was at least 101 items deep, but the maximum allowed is 100.", error.Message);
+            ExceptionAssert.DoesNotThrow(() => validator.Validate(
+                new SelectExpandQueryOption(null, atLimitExpand, GetItemCountQueryContext()), new ODataValidationSettings { MaxExpansionDepth = 0 }));
         }
 
         // Builds a $expand value nested 'depth' levels deep. Each level expands Child and selects P1-P4, so a tree

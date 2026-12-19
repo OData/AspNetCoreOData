@@ -35,6 +35,11 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         private static readonly Expression TrueConstant = Expression.Constant(true);
         private static readonly Expression ZeroConstant = Expression.Constant(0);
 
+        internal static string GetTypeFunctionName(QueryNode node)
+        {
+            return node is SingleResourceCastNode castNode ? castNode.TypeReference.FullName() : (string)((ConstantNode)node).Value;
+        }
+
         private static readonly Dictionary<BinaryOperatorKind, ExpressionType> BinaryOperatorMapping = new Dictionary<BinaryOperatorKind, ExpressionType>
         {
             { BinaryOperatorKind.Add, ExpressionType.Add },
