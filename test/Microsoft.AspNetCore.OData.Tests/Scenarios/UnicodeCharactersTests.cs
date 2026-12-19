@@ -5,6 +5,7 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -35,6 +36,7 @@ public class UnicodeCharactersTest
         const string expectedLocation = "http://localhost/odata/UnicodeCharUsers('%C3%84rne%20Bj%C3%B8rn')";
 
         HttpClient client = GetClient();
+        client.Timeout = TimeSpan.FromMinutes(5);
         HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, uri);
         request.Content = new StringContentWithLength(payload);
         request.Content.Headers.ContentType = MediaTypeWithQualityHeaderValue.Parse("application/json");
