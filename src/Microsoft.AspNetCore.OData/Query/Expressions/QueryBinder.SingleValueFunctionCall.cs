@@ -585,18 +585,25 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             CheckArgumentNull(node, context, "cast");
 
-            QueryNode[] parameters = node.Parameters.ToArray();
-            Expression[] arguments = BindArguments(parameters.Take(parameters.Length - 1), context);
-            Contract.Assert(arguments.Length == 0 || arguments.Length == 1);
+            Expression[] arguments = BindArguments(node.Parameters, context);
+            Contract.Assert(arguments.Length == 1 || arguments.Length == 2);
 
-            Expression source = arguments.Length == 0 ? context.CurrentParameter : arguments[0];
-            string targetTypeName = ExpressionBinderHelper.GetTypeFunctionName(parameters.Last());
-            IEdmType targetEdmType = context.Model.FindType(targetTypeName);
+            Expression source = arguments.Length == 1 ? context.CurrentParameter : arguments[0];
+            IEdmTypeReference targetEdmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
+            {
+                targetEdmTypeReference = context.Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                targetEdmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
             Type targetClrType = null;
 
-            if (targetEdmType != null)
+            if (targetEdmTypeReference != null)
             {
-                IEdmTypeReference targetEdmTypeReference = targetEdmType.ToEdmTypeReference(false);
                 targetClrType = context.Model.GetClrType(targetEdmTypeReference);
 
                 if (source != NullConstant)
@@ -626,7 +633,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
             }
             else if (TypeHelper.IsEnum(targetClrType))
             {
-                return BindCastToEnumType(source.Type, targetClrType, parameters.First(), parameters.Length, context);
+                return BindCastToEnumType(source.Type, targetClrType, node.Parameters.First(), arguments.Length, context);
             }
             else
             {
@@ -661,27 +668,32 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             CheckArgumentNull(node, context, "isof");
 
-            QueryNode[] parameters = node.Parameters.ToArray();
-            Expression[] arguments = BindArguments(parameters.Take(parameters.Length - 1), context);
+            Expression[] arguments = BindArguments(node.Parameters, context);
 
             // Edm.Boolean isof(type)  or
             // Edm.Boolean isof(expression,type)
-            Contract.Assert(arguments.Length == 0 || arguments.Length == 1);
+            Contract.Assert(arguments.Length == 1 || arguments.Length == 2);
 
-            Expression source = arguments.Length == 0 ? context.CurrentParameter : arguments[0];
+            Expression source = arguments.Length == 1 ? context.CurrentParameter : arguments[0];
             if (source == NullConstant)
             {
                 return FalseConstant;
             }
 
-            string typeName = ExpressionBinderHelper.GetTypeFunctionName(parameters.Last());
-
-            IEdmType edmType = context.Model.FindType(typeName);
-            Type clrType = null;
-            if (edmType != null)
+            IEdmTypeReference edmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
             {
-                // bool nullable = source.Type.IsNullable();
-                IEdmTypeReference edmTypeReference = edmType.ToEdmTypeReference(false);
+                edmTypeReference = context.Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                edmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
+            Type clrType = null;
+            if (edmTypeReference != null)
+            {
                 clrType = context.Model.GetClrType(edmTypeReference);
             }
 

@@ -691,20 +691,32 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
 
             Contract.Assert(ClrCanonicalFunctions.CastFunctionName == node.Name);
 
-            QueryNode[] parameters = node.Parameters.ToArray();
-            Expression[] arguments = BindArguments(parameters.Take(parameters.Length - 1), context);
+            Expression[] arguments = BindArguments(node.Parameters, context);
 
-            Contract.Assert(arguments.Length == 1);
+            Contract.Assert(arguments.Length == 2);
 
             IEdmModel model = context.Model;
 
-            string targetEdmTypeName = ExpressionBinderHelper.GetTypeFunctionName(parameters.Last());
-            IEdmType targetEdmType = model.FindType(targetEdmTypeName);
+            IEdmTypeReference targetEdmType = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
+            {
+                targetEdmType = model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                targetEdmType = singleResourceCastNode.TypeReference;
+            }
+            else
+            {
+                throw Error.NotSupported(SRResources.QueryNodeBindingNotSupported, queryNode.Kind, nameof(BindSingleResourceCastFunctionCall));
+            }
+
             Type targetClrType = null;
 
             if (targetEdmType != null)
             {
-                targetClrType = model.GetClrType(targetEdmType.ToEdmTypeReference(false));
+                targetClrType = model.GetClrType(targetEdmType);
             }
 
             if (arguments[0].Type == targetClrType)

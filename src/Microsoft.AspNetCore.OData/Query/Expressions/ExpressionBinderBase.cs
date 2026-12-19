@@ -295,27 +295,31 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.IsofFunctionName == node.Name);
 
-            QueryNode[] parameters = node.Parameters.ToArray();
-            Expression[] arguments = BindArguments(parameters.Take(parameters.Length - 1));
-
             // Edm.Boolean isof(type)  or
             // Edm.Boolean isof(expression,type)
-            Contract.Assert(arguments.Length == 0 || arguments.Length == 1);
+            int parameterCount = node.Parameters.Count();
+            Contract.Assert(parameterCount == 1 || parameterCount == 2);
 
-            Expression source = arguments.Length == 0 ? this.Parameter : arguments[0];
+            Expression source = parameterCount == 1 ? this.Parameter : Bind(node.Parameters.First());
             if (source == NullConstant)
             {
                 return FalseConstant;
             }
 
-            string typeName = ExpressionBinderHelper.GetTypeFunctionName(parameters.Last());
-
-            IEdmType edmType = Model.FindType(typeName);
-            Type clrType = null;
-            if (edmType != null)
+            IEdmTypeReference edmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
             {
-                // bool nullable = source.Type.IsNullable();
-                IEdmTypeReference edmTypeReference = edmType.ToEdmTypeReference(false);
+                edmTypeReference = Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                edmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
+            Type clrType = null;
+            if (edmTypeReference != null)
+            {
                 clrType = Model.GetClrType(edmTypeReference);
             }
 
@@ -722,18 +726,25 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.CastFunctionName == node.Name);
 
-            QueryNode[] parameters = node.Parameters.ToArray();
-            Expression[] arguments = BindArguments(parameters.Take(parameters.Length - 1));
-            Contract.Assert(arguments.Length == 0 || arguments.Length == 1);
+            int parameterCount = node.Parameters.Count();
+            Contract.Assert(parameterCount == 1 || parameterCount == 2);
 
-            Expression source = arguments.Length == 0 ? this.Parameter : arguments[0];
-            string targetTypeName = ExpressionBinderHelper.GetTypeFunctionName(parameters.Last());
-            IEdmType targetEdmType = Model.FindType(targetTypeName);
+            Expression source = parameterCount == 1 ? this.Parameter : Bind(node.Parameters.First());
+            IEdmTypeReference targetEdmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
+            {
+                targetEdmTypeReference = Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                targetEdmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
             Type targetClrType = null;
 
-            if (targetEdmType != null)
+            if (targetEdmTypeReference != null)
             {
-                IEdmTypeReference targetEdmTypeReference = targetEdmType.ToEdmTypeReference(false);
                 targetClrType = Model.GetClrType(targetEdmTypeReference);
 
                 if (source != NullConstant)
@@ -763,7 +774,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
             }
             else if (TypeHelper.IsEnum(targetClrType))
             {
-                return BindCastToEnumType(source.Type, targetClrType, parameters.First(), parameters.Length);
+                return BindCastToEnumType(source.Type, targetClrType, node.Parameters.First(), parameterCount);
             }
             else
             {
