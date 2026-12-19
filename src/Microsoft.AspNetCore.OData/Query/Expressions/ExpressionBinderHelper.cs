@@ -35,18 +35,6 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         private static readonly Expression TrueConstant = Expression.Constant(true);
         private static readonly Expression ZeroConstant = Expression.Constant(0);
 
-        internal static QueryNode[] GetTypeFunctionParameters(IEnumerable<QueryNode> parameters)
-        {
-            QueryNode[] arguments = parameters.ToArray();
-            if (arguments.Last() is SingleResourceCastNode typeArgument)
-            {
-                // Unquoted type arguments are resource cast nodes in ODataLib 7.23.
-                arguments[arguments.Length - 1] = new ConstantNode(typeArgument.TypeReference.FullName());
-            }
-
-            return arguments;
-        }
-
         private static readonly Dictionary<BinaryOperatorKind, ExpressionType> BinaryOperatorMapping = new Dictionary<BinaryOperatorKind, ExpressionType>
         {
             { BinaryOperatorKind.Add, ExpressionType.Add },

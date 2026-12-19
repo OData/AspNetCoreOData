@@ -6,7 +6,6 @@
 //------------------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.Serialization;
@@ -17,7 +16,6 @@ using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
 using Microsoft.OData.UriParser;
 using Xunit;
-using TestModels = Microsoft.AspNetCore.OData.Tests.Models;
 
 namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
 {
@@ -26,26 +24,6 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
     /// </summary>
     public class ExpressionBinderBaseTests
     {
-        [Theory]
-        [InlineData("isof(Microsoft.AspNetCore.OData.Tests.Models.DerivedProduct)")]
-        [InlineData("isof('Microsoft.AspNetCore.OData.Tests.Models.DerivedProduct')")]
-        public void LegacyIsofBindsQuotedAndUnquotedStructuredTypes(string filter)
-        {
-            var builder = new ODataConventionModelBuilder();
-            builder.EntitySet<TestModels.Product>("Products");
-            builder.EntityType<TestModels.DerivedProduct>();
-            var model = builder.GetEdmModel();
-            var entitySet = model.EntityContainer.FindEntitySet("Products");
-            var parser = new ODataQueryOptionParser(model, entitySet.EntityType(), entitySet, new Dictionary<string, string> { { "$filter", filter } });
-            var node = Assert.IsType<SingleValueFunctionCallNode>(parser.ParseFilter().Expression);
-            var parameter = Expression.Parameter(typeof(TestModels.Product), "$it");
-            var binder = new MyExpressionBinder(model, new ODataQuerySettings()) { CurrentParameter = parameter };
-            var expression = binder.BindSingleValueFunctionCallNode(node);
-            var predicate = Expression.Lambda<Func<TestModels.Product, bool>>(expression, parameter).Compile();
-            Assert.True(predicate(new TestModels.DerivedProduct()));
-            Assert.False(predicate(new TestModels.Product()));
-        }
-
         [Fact]
         public void RetrieveClrTypeForConstant_WorksForEnum()
         {
@@ -85,22 +63,10 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Expressions
         {
         }
 
-        internal ParameterExpression CurrentParameter { get; set; }
-
-        protected override ParameterExpression Parameter => CurrentParameter ?? throw new NotImplementedException();
+        protected override ParameterExpression Parameter => throw new NotImplementedException();
 
         public override Expression Bind(QueryNode node)
         {
-            if (node is ConstantNode constant)
-            {
-                return Expression.Constant(constant.Value);
-            }
-
-            if (node is ResourceRangeVariableReferenceNode)
-            {
-                return Parameter;
-            }
-
             throw new NotImplementedException();
         }
     }

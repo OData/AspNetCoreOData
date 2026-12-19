@@ -295,8 +295,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.IsofFunctionName == node.Name);
 
-            QueryNode[] parameters = ExpressionBinderHelper.GetTypeFunctionParameters(node.Parameters);
-            Expression[] arguments = BindArguments(parameters);
+            Expression[] arguments = BindArguments(node.Parameters);
 
             // Edm.Boolean isof(type)  or
             // Edm.Boolean isof(expression,type)
@@ -308,7 +307,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
                 return FalseConstant;
             }
 
-            string typeName = (string)((ConstantNode)parameters.Last()).Value;
+            string typeName = (string)((ConstantNode)node.Parameters.Last()).Value;
 
             IEdmType edmType = Model.FindType(typeName);
             Type clrType = null;
@@ -722,12 +721,11 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.CastFunctionName == node.Name);
 
-            QueryNode[] parameters = ExpressionBinderHelper.GetTypeFunctionParameters(node.Parameters);
-            Expression[] arguments = BindArguments(parameters);
+            Expression[] arguments = BindArguments(node.Parameters);
             Contract.Assert(arguments.Length == 1 || arguments.Length == 2);
 
             Expression source = arguments.Length == 1 ? this.Parameter : arguments[0];
-            string targetTypeName = (string)((ConstantNode)parameters.Last()).Value;
+            string targetTypeName = (string)((ConstantNode)node.Parameters.Last()).Value;
             IEdmType targetEdmType = Model.FindType(targetTypeName);
             Type targetClrType = null;
 

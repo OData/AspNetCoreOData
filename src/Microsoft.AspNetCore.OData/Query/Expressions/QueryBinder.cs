@@ -691,14 +691,13 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
 
             Contract.Assert(ClrCanonicalFunctions.CastFunctionName == node.Name);
 
-            QueryNode[] parameters = ExpressionBinderHelper.GetTypeFunctionParameters(node.Parameters);
-            Expression[] arguments = BindArguments(parameters, context);
+            Expression[] arguments = BindArguments(node.Parameters, context);
 
             Contract.Assert(arguments.Length == 2);
 
             IEdmModel model = context.Model;
 
-            string targetEdmTypeName = (string)((ConstantNode)parameters.Last()).Value;
+            string targetEdmTypeName = (string)((ConstantNode)node.Parameters.Last()).Value;
             IEdmType targetEdmType = model.FindType(targetEdmTypeName);
             Type targetClrType = null;
 

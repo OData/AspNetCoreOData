@@ -88,13 +88,6 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.Cast
                     combinations.Add(dataSourceType, "?$filter=cast(null,Microsoft.AspNetCore.OData.E2E.Tests.Cast.Domain) eq Domain", 0);
 
                     //To Derived Structured Types
-                    if (dataSourceType == "IM")
-                    {
-                        combinations.Add(dataSourceType, "?$filter=cast(Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane)/Speed eq 100", 2);
-                        combinations.Add(dataSourceType, "?$filter=cast('Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane')/Speed eq 100", 2);
-                    }
-                    combinations.Add(dataSourceType, "?$filter=isof(Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane)", 3);
-                    combinations.Add(dataSourceType, "?$filter=isof('Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane')", 3);
                    // combinations.Add(dataSourceType, "?$filter=cast('Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane')/Speed eq 100", 2);
                    // combinations.Add(dataSourceType, "?$filter=cast('Microsoft.AspNetCore.OData.E2E.Tests.Cast.AirPlane')/Speed eq 500", 1);
                    // combinations.Add(dataSourceType, "?$filter=cast('Microsoft.AspNetCore.OData.E2E.Tests.Cast.JetPlane')/Company eq 'Boeing'", 1);
