@@ -295,26 +295,31 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.IsofFunctionName == node.Name);
 
-            Expression[] arguments = BindArguments(node.Parameters);
-
             // Edm.Boolean isof(type)  or
             // Edm.Boolean isof(expression,type)
-            Contract.Assert(arguments.Length == 1 || arguments.Length == 2);
+            int parameterCount = node.Parameters.Count();
+            Contract.Assert(parameterCount == 1 || parameterCount == 2);
 
-            Expression source = arguments.Length == 1 ? this.Parameter : arguments[0];
+            Expression source = parameterCount == 1 ? this.Parameter : Bind(node.Parameters.First());
             if (source == NullConstant)
             {
                 return FalseConstant;
             }
 
-            string typeName = (string)((ConstantNode)node.Parameters.Last()).Value;
-
-            IEdmType edmType = Model.FindType(typeName);
-            Type clrType = null;
-            if (edmType != null)
+            IEdmTypeReference edmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
             {
-                // bool nullable = source.Type.IsNullable();
-                IEdmTypeReference edmTypeReference = edmType.ToEdmTypeReference(false);
+                edmTypeReference = Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                edmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
+            Type clrType = null;
+            if (edmTypeReference != null)
+            {
                 clrType = Model.GetClrType(edmTypeReference);
             }
 
@@ -721,17 +726,25 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
         {
             Contract.Assert(ClrCanonicalFunctions.CastFunctionName == node.Name);
 
-            Expression[] arguments = BindArguments(node.Parameters);
-            Contract.Assert(arguments.Length == 1 || arguments.Length == 2);
+            int parameterCount = node.Parameters.Count();
+            Contract.Assert(parameterCount == 1 || parameterCount == 2);
 
-            Expression source = arguments.Length == 1 ? this.Parameter : arguments[0];
-            string targetTypeName = (string)((ConstantNode)node.Parameters.Last()).Value;
-            IEdmType targetEdmType = Model.FindType(targetTypeName);
+            Expression source = parameterCount == 1 ? this.Parameter : Bind(node.Parameters.First());
+            IEdmTypeReference targetEdmTypeReference = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
+            {
+                targetEdmTypeReference = Model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                targetEdmTypeReference = singleResourceCastNode.TypeReference;
+            }
+
             Type targetClrType = null;
 
-            if (targetEdmType != null)
+            if (targetEdmTypeReference != null)
             {
-                IEdmTypeReference targetEdmTypeReference = targetEdmType.ToEdmTypeReference(false);
                 targetClrType = Model.GetClrType(targetEdmTypeReference);
 
                 if (source != NullConstant)
@@ -761,7 +774,7 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
             }
             else if (TypeHelper.IsEnum(targetClrType))
             {
-                return BindCastToEnumType(source.Type, targetClrType, node.Parameters.First(), arguments.Length);
+                return BindCastToEnumType(source.Type, targetClrType, node.Parameters.First(), parameterCount);
             }
             else
             {

@@ -697,13 +697,26 @@ namespace Microsoft.AspNetCore.OData.Query.Expressions
 
             IEdmModel model = context.Model;
 
-            string targetEdmTypeName = (string)((ConstantNode)node.Parameters.Last()).Value;
-            IEdmType targetEdmType = model.FindType(targetEdmTypeName);
+            IEdmTypeReference targetEdmType = null;
+            QueryNode queryNode = node.Parameters.Last();
+            if (queryNode is ConstantNode constantNode)
+            {
+                targetEdmType = model.FindType((string)constantNode.Value)?.ToEdmTypeReference(false);
+            }
+            else if (queryNode is SingleResourceCastNode singleResourceCastNode)
+            {
+                targetEdmType = singleResourceCastNode.TypeReference;
+            }
+            else
+            {
+                throw Error.NotSupported(SRResources.QueryNodeBindingNotSupported, queryNode.Kind, nameof(BindSingleResourceCastFunctionCall));
+            }
+
             Type targetClrType = null;
 
             if (targetEdmType != null)
             {
-                targetClrType = model.GetClrType(targetEdmType.ToEdmTypeReference(false));
+                targetClrType = model.GetClrType(targetEdmType);
             }
 
             if (arguments[0].Type == targetClrType)

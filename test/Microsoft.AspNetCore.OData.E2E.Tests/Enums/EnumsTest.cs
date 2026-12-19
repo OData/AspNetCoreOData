@@ -377,24 +377,20 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.Enums
             }
         }
 
-        [Fact]
-        public async Task QueryEntitiesFilterByNullableEnumInOperatorWithNullValueFirst()
+        [Theory]
+        [InlineData("null,'Married'")]
+        [InlineData("'Married',null")]
+        public async Task QueryEntitiesFilterByNullableEnumInOperatorWithNullValue_ReturnsBadRequest(string values)
         {
             await ResetDatasource();
             HttpClient client = CreateClient();
 
-            string requestUri = "/convention/Employees?$filter=MaritalStatus in (null,'Married')&$format=application/json;odata.metadata=none";
+            string requestUri = "/convention/Employees?$filter=MaritalStatus in (" + values + ")&$format=application/json;odata.metadata=none";
 
             using (var response = await client.GetAsync(requestUri))
             {
-                Assert.True(response.IsSuccessStatusCode);
-
-                var json = await response.Content.ReadAsObject<JObject>();
-                var value = json.GetValue("value") as JArray;
-                Assert.NotNull(value);
-
-                var ids = value.Select(v => (int)v["ID"]).OrderBy(id => id).ToArray();
-                Assert.Equal(new[] { 1, 2 }, ids);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                Assert.Contains("The string 'null' is not a valid enumeration type constant.", await response.Content.ReadAsStringAsync());
             }
         }
 
