@@ -38,6 +38,17 @@ internal class ParameterAliasNodeTranslator : QueryNodeVisitor<QueryNode>
         _parameterAliasNode = parameterAliasNodes;
     }
 
+    internal static ParameterAliasNodeTranslator CreateFromQueryNodes(IDictionary<string, QueryNode> parameterAliasNodes)
+    {
+        if (parameterAliasNodes == null)
+        {
+            throw Error.ArgumentNull(nameof(parameterAliasNodes));
+        }
+
+        // Preserve the scalar-only behavior of the deprecated ParameterAliasNodes accessor.
+        return new ParameterAliasNodeTranslator(parameterAliasNodes.Where(pair => pair.Value is SingleValueNode).ToDictionary(pair => pair.Key, pair => (SingleValueNode)pair.Value));
+    }
+
     /// <summary>
     /// Translate an AllNode.
     /// </summary>
