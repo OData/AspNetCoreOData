@@ -25,6 +25,7 @@
     <PackageReference Include="Microsoft.OData.ModelBuilder" />
     <PackageReference Include="Moq" />
     <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
     <PackageReference Include="System.Formats.Asn1" />
     <PackageReference Include="System.Net.Http" />
     <PackageReference Include="System.Text.Json" />
