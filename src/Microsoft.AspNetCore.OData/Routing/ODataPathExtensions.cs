@@ -268,7 +268,7 @@ public static class ODataPathExtensions
             if (segment is OperationImportSegment operationImportSegment)
             {
                 IEdmOperationImport operationImport = operationImportSegment.OperationImports.First();
-                IEdmTypeReference edmType = operationImport.Operation.ReturnType;
+                IEdmTypeReference edmType = operationImport.Operation.GetReturn()?.Type;
                 if (edmType == null)
                 {
                     return (null, null, operationImport.Name);
