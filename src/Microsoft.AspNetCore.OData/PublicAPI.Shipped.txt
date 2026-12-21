@@ -331,7 +331,6 @@ Microsoft.AspNetCore.OData.Extensions.HttpRequestExtensions
 Microsoft.AspNetCore.OData.Extensions.HttpResponseExtensions
 Microsoft.AspNetCore.OData.Extensions.LinkGeneratorHelpers
 Microsoft.AspNetCore.OData.Extensions.ODataQueryFilterInvocationContext
-Microsoft.AspNetCore.OData.Extensions.ODataQueryFilterInvocationContext context) -> System.Threading.Tasks.ValueTask<object>
 Microsoft.AspNetCore.OData.Extensions.ODataQueryFilterInvocationContext.HttpContext.get -> Microsoft.AspNetCore.Http.HttpContext
 Microsoft.AspNetCore.OData.Extensions.ODataQueryFilterInvocationContext.InvocationContext.get -> Microsoft.AspNetCore.Http.EndpointFilterInvocationContext
 Microsoft.AspNetCore.OData.Extensions.ODataQueryFilterInvocationContext.InvocationContext.init -> void
@@ -725,7 +724,6 @@ Microsoft.AspNetCore.OData.ODataJsonOptionsSetup
 Microsoft.AspNetCore.OData.ODataJsonOptionsSetup.Configure(Microsoft.AspNetCore.Mvc.JsonOptions options) -> void
 Microsoft.AspNetCore.OData.ODataJsonOptionsSetup.ODataJsonOptionsSetup() -> void
 Microsoft.AspNetCore.OData.ODataMiniMetadata
-Microsoft.AspNetCore.OData.ODataMiniMetadata metadata, Microsoft.AspNetCore.Http.RequestDelegate next) -> void
 Microsoft.AspNetCore.OData.ODataMiniMetadata.BaseAddressFactory.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext, System.Uri>
 Microsoft.AspNetCore.OData.ODataMiniMetadata.BaseAddressFactory.set -> void
 Microsoft.AspNetCore.OData.ODataMiniMetadata.IsODataFormat.get -> bool
@@ -1826,7 +1824,6 @@ static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.IsODataB
 static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.SetODataBatchId(this Microsoft.AspNetCore.Http.HttpRequest request, System.Guid batchId) -> void
 static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.SetODataChangeSetId(this Microsoft.AspNetCore.Http.HttpRequest request, System.Guid changeSetId) -> void
 static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.SetODataContentId(this Microsoft.AspNetCore.Http.HttpRequest request, string contentId) -> void
-static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.SetODataContentIdMapping(this Microsoft.AspNetCore.Http.HttpRequest request, System.Collections.Generic.IDictionary<string, string> contentIdMapping) -> void
 static Microsoft.AspNetCore.OData.Batch.ODataBatchHttpRequestExtensions.SetODataContentIdMapping(this Microsoft.AspNetCore.Http.HttpRequest request, System.Collections.Generic.IDictionary<string, string> contentIdMapping) -> void
 static Microsoft.AspNetCore.OData.Batch.ODataBatchReaderExtensions.ReadChangeSetOperationRequestAsync(this Microsoft.OData.ODataBatchReader reader, Microsoft.AspNetCore.Http.HttpContext context, System.Guid batchId, System.Guid changeSetId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Microsoft.AspNetCore.Http.HttpContext>
 static Microsoft.AspNetCore.OData.Batch.ODataBatchReaderExtensions.ReadChangeSetRequestAsync(this Microsoft.OData.ODataBatchReader reader, Microsoft.AspNetCore.Http.HttpContext context, System.Guid batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IList<Microsoft.AspNetCore.Http.HttpContext>>

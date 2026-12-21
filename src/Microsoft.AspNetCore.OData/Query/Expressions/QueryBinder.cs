@@ -959,7 +959,8 @@ public abstract partial class QueryBinder
         CheckArgumentNull(node, context);
 
         // It's fine if the collection is empty; the returned value will be an empty list.
-        ConstantNode firstNode = node.Collection.FirstOrDefault();
+        IEnumerable<ConstantNode> items = node.Items.OfType<ConstantNode>();
+        ConstantNode firstNode = items.FirstOrDefault();
         object value = null;
         if (firstNode != null)
         {
@@ -975,7 +976,7 @@ public abstract partial class QueryBinder
 
         // Getting a LINQ expression to dynamically cast each item in the Collection during runtime is tricky,
         // so using a foreach loop and doing an implicit cast from object to the CLR type of ItemType.
-        foreach (ConstantNode item in node.Collection)
+        foreach (ConstantNode item in items)
         {
             object member;
             if (item.Value == null)

@@ -59,6 +59,18 @@ public class ParameterAliasNodeTranslatorTest
     }
 
     [Fact]
+    public void CreateFromQueryNodes_PreservesScalarAliasTranslation()
+    {
+        var scalar = new ConstantNode(123);
+        var aliases = new Dictionary<string, QueryNode> { { "@scalar", scalar }, { "@collection", new CollectionConstantNode(null) } };
+        var translator = ParameterAliasNodeTranslator.CreateFromQueryNodes(aliases);
+
+        Assert.Same(scalar, new ParameterAliasNode("@scalar", null).Accept(translator));
+        var ignoredCollection = Assert.IsType<ConstantNode>(new ParameterAliasNode("@collection", null).Accept(translator));
+        Assert.Null(ignoredCollection.Value);
+    }
+
+    [Fact]
     public void ReturnsNull_ParameterAliasNotFound()
     {
         // Arrange

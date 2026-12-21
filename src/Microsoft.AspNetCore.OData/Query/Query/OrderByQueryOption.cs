@@ -390,7 +390,7 @@ public class OrderByQueryOption
     {
         OrderByClause orderByClause = _queryOptionParser.ParseOrderBy();
         // Reuse the parsed tree when there are no aliases; otherwise use a new translator for this depth check.
-        return _queryOptionParser.ParameterAliasNodes.Count == 0 ? orderByClause : TranslateParameterAlias(orderByClause);
+        return _queryOptionParser.ParameterAliasAllNodes.Values.OfType<SingleValueNode>().Any() ? TranslateParameterAlias(orderByClause) : orderByClause;
     }
 
     private static IQueryable AddOrderByQueryForProperty(IOrderByBinder orderByBinder,
@@ -408,8 +408,8 @@ public class OrderByQueryOption
     private OrderByClause TranslateParameterAlias(OrderByClause orderBy)
     {
         // Share one translator so the expansion limit applies to the complete clause chain.
-        ParameterAliasNodeTranslator translator = new ParameterAliasNodeTranslator(
-            _queryOptionParser.ParameterAliasNodes);
+        ParameterAliasNodeTranslator translator = ParameterAliasNodeTranslator.CreateFromQueryNodes(
+            _queryOptionParser.ParameterAliasAllNodes);
         return TranslateParameterAlias(orderBy, translator);
     }
 
