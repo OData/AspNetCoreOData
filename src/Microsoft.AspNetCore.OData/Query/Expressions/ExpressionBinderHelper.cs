@@ -806,7 +806,7 @@ internal static class ExpressionBinderHelper
     /// <see cref="Nullable{Int32}"/> expression using the mapping
     /// <c>false → 0</c>, <c>true → 1</c> (and <c>null → null</c> for the nullable form).
     /// Always returns <see cref="Nullable{Int32}"/> so that mixed bool / bool? pairs produce
-    /// matching types and <see cref="Expression.MakeBinary"/> never receives mismatched operands.
+    /// matching types and <see cref="Expression.MakeBinary(ExpressionType, Expression, Expression)"/> never receives mismatched operands.
     /// This is needed because .NET expression trees do not define ordering operators
     /// for <see cref="bool"/>, yet OData allows <c>$orderby</c> on boolean properties
     /// with the conventional ordering <c>false &lt; true</c>.
