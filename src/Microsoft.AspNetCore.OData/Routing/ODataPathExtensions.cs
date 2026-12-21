@@ -120,7 +120,7 @@ public static class ODataPathExtensions
                 return typeSegment.NavigationSource;
             }
 
-            if (segment is PropertySegment)
+            if (segment is PropertySegment or FilterSegment)
             {
                 continue;
             }

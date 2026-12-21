@@ -257,6 +257,22 @@ public class ODataPathSegmentHandler : PathSegmentHandler
     }
 
     /// <summary>
+    /// Handle a <see cref="FilterSegment"/> without changing the collection's navigation source.
+    /// </summary>
+    /// <param name="segment">The segment to handle.</param>
+    public override void Handle(FilterSegment segment)
+    {
+        Contract.Assert(segment != null);
+
+        // LiteralText is decoded by the URI parser. Keep reserved delimiters inside this path segment.
+        _pathUriLiteral.Add(segment.LiteralText.Replace("%", "%25")
+            .Replace("/", "%2F")
+            .Replace("\\", "%5C")
+            .Replace("?", "%3F")
+            .Replace("#", "%23"));
+    }
+
+    /// <summary>
     /// Handle a <see cref="CountSegment"/>.
     /// </summary>
     /// <param name="segment">The segment to handle.</param>

@@ -61,6 +61,11 @@ public class ODataPathExtensionsTests
     [Theory]
     // entity set segment should return the entity set
     [InlineData("Customers", "Customers", EdmNavigationSourceKind.EntitySet)]
+    // a filter narrows the collection without changing its navigation source
+    [InlineData("Customers/$filter(Name eq 'Ada')", "Customers", EdmNavigationSourceKind.EntitySet)]
+    [InlineData("MyOrders(1)/OrderLines/$filter(ID gt 1)", "OrderLines", EdmNavigationSourceKind.ContainedEntitySet)]
+    [InlineData("Customers/$filter(ID gt 1)/NS.GetBestOrders()", "Orders", EdmNavigationSourceKind.EntitySet)]
+    [InlineData("Customers/$filter(ID gt 1)/$count", null, EdmNavigationSourceKind.None)]
     // key segment should return the corresponding entity set
     [InlineData("Customers(1)", "Customers", EdmNavigationSourceKind.EntitySet)]
     // property segment should return the previous segment's navigation source
@@ -188,6 +193,32 @@ public class ODataPathExtensionsTests
             MetadataSegment.Instance
         };
         Assert.Equal("$metadata", segments.GetPathString());
+    }
+
+    [Fact]
+    public void GetPathString_PreservesFilterSegmentBeforeAction()
+    {
+        // Arrange
+        var model = new Models.CustomersModelWithInheritance();
+        var uri = new Uri("Customers/$filter((Name in ('Ada')))/NS.UpgradeAll", UriKind.Relative);
+        ODataPath path = new ODataUriParser(model.Model, uri).ParsePath();
+
+        // Act & Assert
+        const string expected = "Customers/$filter(Name in ('Ada'))/NS.UpgradeAll";
+        Assert.Equal(expected, path.GetPathString());
+        Assert.Equal(expected, new List<ODataPathSegment>(path).GetPathString());
+    }
+
+    [Fact]
+    public void GetPathString_EscapesFilterSegmentDelimiters()
+    {
+        // Arrange
+        var model = new Models.CustomersModelWithInheritance();
+        const string value = "Customers/$filter(Name eq 'a%2Fb%23c%3Fd%25')";
+        ODataPath path = new ODataUriParser(model.Model, new Uri(value, UriKind.Relative)).ParsePath();
+
+        // Act & Assert
+        Assert.Equal(value, path.GetPathString());
     }
 
     [Fact]

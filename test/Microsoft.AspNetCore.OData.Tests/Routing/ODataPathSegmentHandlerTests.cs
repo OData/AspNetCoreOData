@@ -5,6 +5,7 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using Microsoft.AspNetCore.OData.Routing;
 using Microsoft.AspNetCore.OData.Tests.Commons;
@@ -18,6 +19,27 @@ namespace Microsoft.AspNetCore.OData.Tests.Routing;
 
 public class ODataPathSegmentHandlerTests
 {
+    [Fact]
+    public void PathHandlers_KeepNavigationSourceAcrossFilterSegments()
+    {
+        // Arrange
+        var model = new Models.CustomersModelWithInheritance();
+        const string value = "Customers/$filter(ID gt 1)/$filter(Name eq 'Ada')";
+        ODataPath path = new ODataUriParser(model.Model, new Uri(value, UriKind.Relative)).ParsePath();
+        var literal = new ODataPathSegmentHandler();
+        var navigation = new ODataPathNavigationSourceHandler();
+
+        // Act
+        path.WalkWith(literal);
+        path.WalkWith(navigation);
+
+        // Assert
+        Assert.Same(model.Customers, literal.NavigationSource);
+        Assert.Equal(value, literal.PathLiteral);
+        Assert.Same(model.Customers, navigation.NavigationSource);
+        Assert.Equal("Customers/$filter/$filter", navigation.Path);
+    }
+
     [Fact]
     public void ODataPathSegmentHandler_Handles_MetadataSegment()
     {
