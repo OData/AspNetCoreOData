@@ -1,6 +1,4 @@
 <Project>
-  <Import Project="..\Directory.Packages.props" Condition="'$(ODataLibPackageVersion)' == ''" />
-
   <PropertyGroup>
     <!-- Enlist root path with the last '\' -->
     <EnlistmentRoot Condition=" '$(EnlistmentRoot)'=='' ">$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), build.root))</EnlistmentRoot>
