@@ -67,40 +67,28 @@ jobs:
               $_.head.repo.full_name -eq $env:GITHUB_REPOSITORY -and ($_.head.ref -ceq $prefix -or $_.head.ref.StartsWith("$prefix-", [StringComparison]::Ordinal))
           })
           if ($existing.Count -gt 1) {
-              throw "Multiple maintenance PRs already exist for $env:TARGET_BRANCH. Resolve them before retrying."
+              throw "Multiple maintenance PRs already exist for $env:TARGET_BRANCH. A reviewer must close the extra PRs before retrying."
           }
           if ($existing.Count -eq 1) {
               $pr = $existing[0]
+              function Stop-MaintenanceRefresh {
+                  param([string] $Reason)
+                  $message = "$Reason`n`nPlease close maintenance PR #$($pr.number) before rerunning; no replacement PR was created."
+                  Write-Host $message
+                  gh pr comment $pr.number --repo $env:GITHUB_REPOSITORY --body $message
+                  throw $message
+              }
               $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
-              git @gitAuth fetch origin "refs/heads/$($pr.head.ref)"
+              try { git @gitAuth fetch origin "refs/heads/$($pr.head.ref)" }
+              catch { Stop-MaintenanceRefresh "Cannot fetch the existing maintenance PR branch. $($_.Exception.Message)" }
               $head = git rev-parse FETCH_HEAD
               if ($head -cne $pr.head.sha) {
-                  throw "The maintenance PR changed during inspection."
+                  Stop-MaintenanceRefresh "The maintenance PR changed during inspection."
               }
-              $mergeBase = git merge-base HEAD FETCH_HEAD
-              $files = @(git diff --name-only HEAD...FETCH_HEAD)
-              foreach ($file in $files) {
-                  if ($file -notin @("Directory.Packages.props", "tool/builder.versions.settings.targets")) {
-                      throw "The maintenance PR contains an unrelated file: $file"
-                  }
-                  $before = (git show "$($mergeBase):$file") -join "`n"
-                  $published = (git show "FETCH_HEAD:$file") -join "`n"
-                  $pattern = if ($file -eq "Directory.Packages.props") { '(<(?:ODataLibPackageVersion|ODataModelBuilderPackageVersion)>)[^<]+(</(?:ODataLibPackageVersion|ODataModelBuilderPackageVersion)>)' } else { '(<VersionStartYear\b[^>]*>)\d{4}(</VersionStartYear>)' }
-                  $before = [regex]::Replace($before, $pattern, '${1}MAINTAINED_VALUE${2}')
-                  $published = [regex]::Replace($published, $pattern, '${1}MAINTAINED_VALUE${2}')
-                  if ($file -eq "tool/builder.versions.settings.targets") {
-                      $before = [regex]::Replace($before, '(year minus )\d{4}', '${1}MAINTAINED_YEAR')
-                      $published = [regex]::Replace($published, '(year minus )\d{4}', '${1}MAINTAINED_YEAR')
-                  }
-                  if ($before -cne $published) {
-                      throw "The maintenance PR changes more than the maintained version values: $file"
-                  }
-              }
-              git switch --detach $head
               "pull-request=$($pr.number)" >> $env:GITHUB_OUTPUT
               "branch=$($pr.head.ref)" >> $env:GITHUB_OUTPUT
               "head=$head" >> $env:GITHUB_OUTPUT
-              Write-Host "Reusing maintenance PR $($pr.html_url)"
+              Write-Host "Rebuilding maintenance PR $($pr.html_url) from the target branch; existing PR changes will be discarded."
           }
       - name: Install .NET SDKs
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
@@ -115,7 +103,7 @@ jobs:
         if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true'
         run: dotnet restore target/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj
       - name: Open or refresh maintenance pull request
-        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true'
+        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true' || steps.existing.outputs.pull-request != ''
         working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,6 +114,7 @@ jobs:
           EXISTING_PULL_REQUEST: ${{ steps.existing.outputs.pull-request }}
           EXISTING_BRANCH: ${{ steps.existing.outputs.branch }}
           EXISTING_HEAD: ${{ steps.existing.outputs.head }}
+          BASELINE_REF: ${{ steps.existing.outputs.target-head }}
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
@@ -140,16 +129,24 @@ jobs:
           $identity = if ($env:VERSION_SUFFIX) { "OData-Maintenance-Update: $env:VERSION_SUFFIX" } else { "" }
           if ($identity) { $body += "`n`n<!-- $identity -->" }
           if ($env:EXISTING_PULL_REQUEST) {
-              $existing = gh pr view $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --json state,headRefName,headRefOid,baseRefName,isCrossRepository,title,body | ConvertFrom-Json
-              if ($existing.state -ne "OPEN" -or $existing.isCrossRepository -or $existing.baseRefName -cne $env:TARGET_BRANCH -or $existing.headRefName -cne $env:EXISTING_BRANCH -or $existing.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:EXISTING_HEAD) {
-                  throw "The maintenance PR changed after validation."
+              function Stop-MaintenanceRefresh {
+                  param([string] $Reason)
+                  $message = "$Reason`n`nPlease close maintenance PR #$env:EXISTING_PULL_REQUEST before rerunning; no replacement PR was created."
+                  Write-Host $message
+                  gh pr comment $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --body $message
+                  throw $message
               }
-              $recordedIdentity = @(git log -1 --format=%B | Where-Object { $_ -cmatch '^OData-Maintenance-Update: ' })
-              if ($files.Count -gt 0 -or ($identity -and ($recordedIdentity.Count -ne 1 -or $recordedIdentity[0] -cne $identity))) {
-                  if ($files.Count -gt 0) { git add -- $files }
-                  git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --allow-empty -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -m $identity
+              if (!$files.Count) { Stop-MaintenanceRefresh "No maintenance changes remain on the target branch." }
+              $existing = gh pr view $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --json state,headRefName,headRefOid,baseRefName,isCrossRepository,title,body | ConvertFrom-Json
+              if ($existing.state -ne "OPEN" -or $existing.isCrossRepository -or $existing.baseRefName -cne $env:TARGET_BRANCH -or $existing.headRefName -cne $env:EXISTING_BRANCH -or $existing.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:BASELINE_REF) {
+                  Stop-MaintenanceRefresh "The maintenance PR or target baseline changed after validation."
+              }
+              git add -- $files
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -m $identity
+              try {
                   git @gitAuth push "--force-with-lease=refs/heads/$($env:EXISTING_BRANCH):$($env:EXISTING_HEAD)" origin "HEAD:refs/heads/$env:EXISTING_BRANCH"
               }
+              catch { Stop-MaintenanceRefresh "Cannot rebuild the existing maintenance PR branch. $($_.Exception.Message)" }
               if ($existing.title -cne "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" -or $existing.body.Replace("`r`n", "`n").TrimEnd() -cne $body.Replace("`r`n", "`n").TrimEnd()) {
                   gh pr edit $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --title "$env:UPDATE_SUMMARY on $env:TARGET_BRANCH" --body $body
               }

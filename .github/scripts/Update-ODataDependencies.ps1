@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $true
 
 function Get-LatestCommonVersion {
     param([string[]] $PackageIds, [version] $CurrentVersion, [version] $MaximumVersion)
@@ -40,6 +41,7 @@ $content = Get-Content -LiteralPath $PackagesFile -Raw
 $packageDirectory = (Get-Item -LiteralPath $PackagesFile).Directory.FullName
 $baselineContent = $content
 if ($BaselineRef) {
+    if ((git -C $packageDirectory rev-parse HEAD) -cne $BaselineRef) { throw "Dependency updates must be rebuilt from the target branch baseline." }
     $baselineContent = (git -C $packageDirectory show "$($BaselineRef):Directory.Packages.props") -join "`n"
     if ($LASTEXITCODE -ne 0) { throw "Cannot read the target branch package baseline." }
 }
