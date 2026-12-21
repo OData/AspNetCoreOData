@@ -71,6 +71,28 @@ public class LinkGeneratorHelpersTests
         }
     }
 
+    [Fact]
+    public void CreateODataLink_PreservesFilterBeforeBoundAction()
+    {
+        // Arrange
+        var model = new Models.CustomersModelWithInheritance().Model;
+        var serviceRoot = new Uri("http://localhost:8080/odata/");
+        HttpRequest request = RequestFactory.Create("Post", serviceRoot.AbsoluteUri, opt => opt.AddRouteComponents("odata", model));
+        request.ODataFeature().RoutePrefix = "odata";
+        var relativeUri = new Uri("Customers/$filter(Name eq 'A%2FB%23C%3FD%25')/NS.UpgradeAll", UriKind.Relative);
+        ODataPath path = new ODataUriParser(model, relativeUri).ParsePath();
+
+        // Act
+        string link = request.CreateODataLink(new List<ODataPathSegment>(path));
+
+        // Assert
+        ODataPath roundTrip = new ODataUriParser(model, serviceRoot, new Uri(link)).ParsePath();
+        var filter = Assert.IsType<FilterSegment>(roundTrip[1]);
+        var expression = Assert.IsType<BinaryOperatorNode>(filter.Expression);
+        Assert.Equal("A/B#C?D%", Assert.IsType<ConstantNode>(expression.Right).Value);
+        Assert.Equal("NS.UpgradeAll", roundTrip.LastSegment.Identifier);
+    }
+
     [Theory]
     [InlineData("v1")]
     [InlineData("v2")]
