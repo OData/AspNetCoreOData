@@ -25,6 +25,7 @@ using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.AspNetCore.OData.Tests.Commons;
 using Microsoft.AspNetCore.OData.Tests.Extensions;
 using Microsoft.AspNetCore.OData.Tests.Query.Expressions;
+using Microsoft.AspNetCore.OData.Tests.Query.Models;
 using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
@@ -848,6 +849,221 @@ public class ODataQueryOptionTests
         // Act & Assert
         ExceptionAssert.Throws<ODataException>(() => options.Validate(validationSettings),
             "The number of clauses in $orderby query option exceeded the maximum number allowed. The maximum number of $orderby clauses allowed is 1.");
+    }
+
+    [Fact]
+    public void TryValidate_CollectsErrorsForTypedOptions_AndRefreshesContextOnRetry()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        context.DefaultQueryConfigurations.MaxTop = null;
+        context.DefaultQueryConfigurations.EnableFilter = true;
+        var request = RequestFactory.Create(HttpMethods.Get, "http://server/?$filter=Id gt 0&$skip=3&$top=4", setupAction: null);
+        var options = new ODataQueryOptions<QueryCompositionCustomer>(context, request);
+        var settings = new ODataValidationSettings { MaxSkip = 1, MaxTop = 2 };
+
+        Assert.False(options.TryValidate(settings, out IEnumerable<string> firstErrors));
+        Assert.Equal(2, firstErrors.Count());
+        Assert.Same(settings, context.ValidationSettings);
+
+        var relaxedSettings = new ODataValidationSettings { MaxSkip = 3, MaxTop = 4 };
+        Assert.True(options.TryValidate(relaxedSettings, out IEnumerable<string> secondErrors));
+        Assert.Empty(secondErrors);
+        Assert.Equal(2, firstErrors.Count());
+        Assert.Same(relaxedSettings, context.ValidationSettings);
+    }
+
+    [Fact]
+    public void TryValidate_UsesConfiguredTryValidatorOnce()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var options = new ODataQueryOptions(context, RequestFactory.Create());
+        var settings = new ODataValidationSettings();
+        var validator = new Mock<IODataQueryValidator>(MockBehavior.Strict);
+        IEnumerable<string> expectedErrors = new[] { "first failure", "second failure" };
+        validator.Setup(value => value.TryValidate(options, settings, out expectedErrors)).Returns(false);
+        options.Validator = validator.Object;
+
+        Assert.False(options.TryValidate(settings, out IEnumerable<string> errors));
+        Assert.Same(expectedErrors, errors);
+        Assert.Same(settings, context.ValidationSettings);
+        validator.Verify(value => value.TryValidate(options, settings, out expectedErrors), Times.Once());
+        validator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void TryValidate_DoesNotBypassCustomOptionsValidateOverride()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var options = new Mock<ODataQueryOptions>(context, RequestFactory.Create()) { CallBase = true };
+        var settings = new ODataValidationSettings();
+        options.Setup(value => value.Validate(settings)).Throws(new ODataException("custom options policy"));
+
+        Assert.False(options.Object.TryValidate(settings, out IEnumerable<string> errors));
+        Assert.Equal("custom options policy", Assert.Single(errors));
+        options.Verify(value => value.Validate(settings), Times.Once());
+    }
+
+    [Fact]
+    public void TryValidate_HonorsSuccessfulCustomOptionsValidateOverride()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var request = RequestFactory.Create(HttpMethods.Get, "http://localhost/?$top=1", setupAction: null);
+        var options = new Mock<ODataQueryOptions>(context, request) { CallBase = true };
+        var settings = new ODataValidationSettings { MaxTop = 0 };
+        options.Setup(value => value.Validate(settings));
+
+        Assert.True(options.Object.TryValidate(settings, out IEnumerable<string> errors));
+        Assert.Empty(errors);
+        options.Verify(value => value.Validate(settings), Times.Once());
+    }
+
+    [Fact]
+    public void TryValidate_AcceptsMissingValidator()
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var options = new ODataQueryOptions(context, RequestFactory.Create()) { Validator = null };
+        var settings = new ODataValidationSettings();
+
+        Assert.True(options.TryValidate(settings, out IEnumerable<string> errors));
+        Assert.Empty(errors);
+        Assert.Same(settings, context.ValidationSettings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TryValidate_PreservesConfiguredValidatorExceptionBehavior(bool cancellation)
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        var options = new ODataQueryOptions(context, RequestFactory.Create());
+        var settings = new ODataValidationSettings();
+        var validator = new Mock<IODataQueryValidator>(MockBehavior.Strict);
+        Exception exception = cancellation ? new OperationCanceledException() : new ODataException("custom validation failure");
+        IEnumerable<string> output = null;
+        validator.Setup(value => value.TryValidate(options, settings, out output)).Throws(exception);
+        options.Validator = validator.Object;
+
+        if (cancellation)
+        {
+            Assert.Same(exception, Assert.Throws<OperationCanceledException>(() => options.TryValidate(settings, out _)));
+        }
+        else
+        {
+            Assert.False(options.TryValidate(settings, out IEnumerable<string> errors));
+            Assert.Equal(exception.Message, Assert.Single(errors));
+        }
+
+        validator.Verify(value => value.TryValidate(options, settings, out output), Times.Once());
+        validator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("$skip=1&$top=1")]
+    public void TryValidate_ValidWarmOptions_DoNotAddAllocationsToValidate(string query)
+    {
+        var builder = new ODataConventionModelBuilder();
+        builder.EntitySet<QueryCompositionCustomer>("Customers");
+        var context = new ODataQueryContext(builder.GetEdmModel(), typeof(QueryCompositionCustomer));
+        context.DefaultQueryConfigurations.MaxTop = null;
+        var request = RequestFactory.Create(HttpMethods.Get, "http://server/?" + query, setupAction: null);
+        var options = new ODataQueryOptions<QueryCompositionCustomer>(context, request);
+        var settings = new ODataValidationSettings();
+        Assert.True(options.TryValidate(settings, out _));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int index = 0; index < 100; index++)
+        {
+            options.Validate(settings);
+        }
+
+        long baseline = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int index = 0; index < 100; index++)
+        {
+            options.TryValidate(settings, out _);
+        }
+
+        Assert.Equal(baseline, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
+    public void TryValidate_ReturnsTrueAndNoErrors_WhenQueryIsValid()
+    {
+        // Arrange
+        IEdmModel model = GetEdmModel(c => c.CustomerId);
+        HttpRequest request = RequestFactory.Create(HttpMethods.Get, "http://server/service/Customers?$orderby=CustomerId");
+
+        ODataQueryContext queryContext = new ODataQueryContext(model, typeof(Customer));
+        queryContext.DefaultQueryConfigurations.EnableOrderBy = true;
+        var options = new ODataQueryOptions(queryContext, request);
+        ODataValidationSettings validationSettings = new ODataValidationSettings { MaxOrderByNodeCount = 1 };
+
+        // Act
+        var result = options.TryValidate(validationSettings, out IEnumerable<string> errors);
+
+        // Assert
+        Assert.True(result);
+        Assert.NotNull(errors);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public void TryValidate_ReturnsFalseAndError_WithoutThrowing_WhenValidationFails()
+    {
+        // Arrange
+        IEdmModel model = GetEdmModel(c => c.CustomerId);
+        HttpRequest request = RequestFactory.Create(HttpMethods.Get, "http://server/service/Customers?$orderby=CustomerId,Name");
+
+        ODataQueryContext queryContext = new ODataQueryContext(model, typeof(Customer));
+        queryContext.DefaultQueryConfigurations.EnableOrderBy = true;
+        var options = new ODataQueryOptions(queryContext, request);
+        ODataValidationSettings validationSettings = new ODataValidationSettings { MaxOrderByNodeCount = 1 };
+
+        // Act
+        var result = false;
+        IEnumerable<string> errors = null;
+        var exception = Record.Exception(() => result = options.TryValidate(validationSettings, out errors));
+
+        // Assert
+        Assert.Null(exception); // TryValidate reports the failure instead of throwing.
+        Assert.False(result);
+        var error = Assert.Single(errors);
+        Assert.Equal("The number of clauses in $orderby query option exceeded the maximum number allowed. The maximum number of $orderby clauses allowed is 1.", error);
+    }
+
+    [Fact]
+    public void TryValidate_ReturnsFalseAndError_WithoutThrowing_WhenValidationSettingsIsNull()
+    {
+        // Arrange
+        IEdmModel model = GetEdmModel(c => c.CustomerId);
+        HttpRequest request = RequestFactory.Create(HttpMethods.Get, "http://server/service/Customers?$orderby=CustomerId");
+
+        ODataQueryContext queryContext = new ODataQueryContext(model, typeof(Customer));
+        var options = new ODataQueryOptions(queryContext, request);
+
+        // Act
+        var result = false;
+        IEnumerable<string> errors = null;
+        var exception = Record.Exception(() => result = options.TryValidate(null, out errors));
+
+        // Assert
+        Assert.Null(exception); // TryValidate never throws, even for a null settings argument.
+        Assert.False(result);
+        var error = Assert.Single(errors);
+        Assert.Equal("Value cannot be null. (Parameter 'validationSettings')", error);
     }
 
     [Theory]

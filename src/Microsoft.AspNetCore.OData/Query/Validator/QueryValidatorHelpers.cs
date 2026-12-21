@@ -5,6 +5,7 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Microsoft.OData;
@@ -163,6 +164,9 @@ internal class QueryValidatorHelpers
             }
         }
     }
+
+    internal static bool IsValidationException(Exception exception)
+        => exception is ODataException || exception is InvalidOperationException || exception is NotSupportedException || exception is NotImplementedException || exception is ArgumentException;
 
     /// <summary>
     /// Validates a single value function call.

@@ -55,6 +55,8 @@ public class ODataQueryOptions
 
     private OrderByQueryOption _stableOrderBy;
 
+    private readonly bool _validateIsOverridden;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ODataQueryOptions"/> class based on the incoming request and some metadata information from
     /// the <see cref="ODataQueryContext"/>.
@@ -81,6 +83,9 @@ public class ODataQueryOptions
         Request = request;
 
         Initialize(context);
+        Type optionsType = GetType();
+        bool isBuiltInType = optionsType == typeof(ODataQueryOptions) || optionsType.IsGenericType && optionsType.GetGenericTypeDefinition() == typeof(ODataQueryOptions<>);
+        _validateIsOverridden = !isBuiltInType && new Action<ODataValidationSettings>(Validate).Method.DeclaringType != typeof(ODataQueryOptions);
     }
 
     /// <summary>
@@ -669,6 +674,41 @@ public class ODataQueryOptions
         {
             Validator.Validate(this, validationSettings);
         }
+    }
+
+    /// <summary>
+    /// Attempts to validate all OData queries, including $skip, $top, $orderby and $filter, based on the given <paramref name="validationSettings"/>.
+    /// </summary>
+    /// <param name="validationSettings">The <see cref="ODataValidationSettings"/> instance which contains all the validation settings.</param>
+    /// <param name="validationErrors">Contains validation errors from independent query options, or an empty collection if validation succeeds.</param>
+    /// <returns><see langword="true"/> if the validation was successful or no validator is configured; otherwise, <see
+    /// langword="false"/> if validation failed.</returns>
+    /// <remarks>An override of <see cref="Validate"/> is invoked instead of the configured validator's error aggregation.</remarks>
+    public virtual bool TryValidate(ODataValidationSettings validationSettings, out IEnumerable<string> validationErrors)
+    {
+        try
+        {
+            if (_validateIsOverridden || validationSettings == null)
+            {
+                Validate(validationSettings);
+            }
+            else
+            {
+                Context.ValidationSettings = validationSettings;
+                if (Validator != null)
+                {
+                    return Validator.TryValidate(this, validationSettings, out validationErrors);
+                }
+            }
+        }
+        catch (Exception exception) when (QueryValidatorHelpers.IsValidationException(exception))
+        {
+            validationErrors = new[] { exception.Message };
+            return false;
+        }
+
+        validationErrors = Array.Empty<string>();
+        return true;
     }
 
     private static void ThrowIfEmpty(string queryValue, string queryName)
