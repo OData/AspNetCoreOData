@@ -11,6 +11,7 @@ using System.Diagnostics.Contracts;
 using System.Globalization;
 using System.Linq;
 using Microsoft.AspNetCore.OData.Common;
+using Microsoft.AspNetCore.OData.Query;
 using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.UriParser;
@@ -65,6 +66,13 @@ public class ODataPathSegmentHandler : PathSegmentHandler
         Contract.Assert(segment != null);
 
         _navigationSource = segment.NavigationSource;
+
+        // Appending "(key)" would make the key part of the filter expression.
+        if (_pathUriLiteral.LastOrDefault()?.StartsWith("$filter(", StringComparison.Ordinal) == true)
+        {
+            _pathUriLiteral.Add(new ODataPath(segment).ToResourcePathString(ODataUrlKeyDelimiter.Slash));
+            return;
+        }
 
         string value = ConvertKeysToString(segment.Keys, segment.EdmType);
 
@@ -260,16 +268,23 @@ public class ODataPathSegmentHandler : PathSegmentHandler
     /// Handle a <see cref="FilterSegment"/> without changing the collection's navigation source.
     /// </summary>
     /// <param name="segment">The segment to handle.</param>
+    /// <exception cref="ODataException">The filter uses a parameter alias or a $count with a nested $filter or $search.</exception>
     public override void Handle(FilterSegment segment)
     {
         Contract.Assert(segment != null);
 
-        // LiteralText is decoded by the URI parser. Keep reserved delimiters inside this path segment.
-        _pathUriLiteral.Add(segment.LiteralText.Replace("%", "%25")
+        var expression = (SingleValueNode)segment.Expression.Accept(new FilterPathTranslator());
+        var filter = new FilterSegment(expression, segment.RangeVariable, new ODataPath(segment).NavigationSource());
+
+        // Escape delimiters and whitespace that URL parsers strip from the decoded literal.
+        _pathUriLiteral.Add(filter.LiteralText.Replace("%", "%25")
             .Replace("/", "%2F")
             .Replace("\\", "%5C")
             .Replace("?", "%3F")
-            .Replace("#", "%23"));
+            .Replace("#", "%23")
+            .Replace("\t", "%09")
+            .Replace("\r", "%0D")
+            .Replace("\n", "%0A"));
     }
 
     /// <summary>
@@ -392,5 +407,44 @@ public class ODataPathSegmentHandler : PathSegmentHandler
         }
 
         return uriLiteral;
+    }
+
+    private sealed class FilterPathTranslator : ParameterAliasNodeTranslator
+    {
+        public FilterPathTranslator() : base(new Dictionary<string, SingleValueNode>())
+        {
+        }
+
+        public override QueryNode Visit(ParameterAliasNode nodeIn)
+        {
+            // Path segments do not carry the query string that defines the alias.
+            throw new ODataException(Error.Format(SRResources.MissingParameterAlias, nodeIn.Alias));
+        }
+
+        public override QueryNode Visit(CountNode nodeIn)
+        {
+            // ODataLib 8.x writes only the count source and silently drops these options.
+            if (nodeIn.FilterClause != null || nodeIn.SearchClause != null)
+            {
+                string option = nodeIn.FilterClause != null ? "$count($filter=...)" : "$count($search=...)";
+                throw new ODataException(Error.Format(SRResources.QueryParameterNotSupported, option));
+            }
+
+            return base.Visit(nodeIn);
+        }
+
+        public override QueryNode Visit(BinaryOperatorNode nodeIn)
+        {
+            var left = (SingleValueNode)nodeIn.Left.Accept(this);
+            var right = (SingleValueNode)nodeIn.Right.Accept(this);
+            if (right is BinaryOperatorNode or ConvertNode { Source: BinaryOperatorNode })
+            {
+                // ODataLib 8.x flattens equal-precedence operands, e.g. 10 sub (5 sub 2).
+                // An unnamed call writes just the parentheses on this serialization-only tree.
+                right = new SingleValueFunctionCallNode(string.Empty, new[] { right }, right.TypeReference);
+            }
+
+            return new BinaryOperatorNode(nodeIn.OperatorKind, left, right);
+        }
     }
 }
