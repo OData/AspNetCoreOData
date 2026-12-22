@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.OData.Query;
@@ -123,6 +124,100 @@ public class CaseBinderTests
         Assert.Throws<ODataException>(() => Evaluate<object>(expression, new()));
     }
 
+    [Theory]
+    [InlineData("length(case(true:'abc'))", 3)]
+    [InlineData("length(case(Enabled:null,true:Name))", 4)]
+    [InlineData("length(case(false:'no'))", null)]
+    [InlineData("length(concat(case(Name eq 'name':Name),'!'))", 5)]
+    [InlineData("year(case(true:Date))", 2026)]
+    [InlineData("length(case(Address/City ne null:Address/City,true:Name))", 4)]
+    public void Case_WorksAsFunctionArgument(string expression, int? expected)
+    {
+        CaseItem input = new() { Name = "name", Date = new(2026, 10, 13) };
+        Assert.Equal(expected, Evaluate<int?>(expression, input));
+    }
+
+    [Theory]
+    [InlineData("case(cast(null,'Edm.Boolean'):'a',true:'b')", "b")]
+    [InlineData("case(cast(null,'Edm.Boolean'):'a')", null)]
+    public void Case_NullConditionsFallThrough(string expression, string expected)
+    {
+        Assert.Equal(expected, Evaluate<string>(expression, new()));
+    }
+
+    [Theory]
+    [InlineData("case(true:case(true:null))", null)]
+    [InlineData("case(true:case(Enabled:null),true:'ignored')", null)]
+    [InlineData("case(false:case(true:null),true:'b')", "b")]
+    public void Case_AllowsNestedNullResults(string expression, string expected)
+    {
+        Assert.Equal(expected, Evaluate<object>(expression, new()));
+    }
+
+    [Fact]
+    public void Case_RejectsNonBooleanConditionsWhenEveryResultIsNull()
+    {
+        Assert.Throws<ODataException>(() => Evaluate<object>("case(Number:null)", new()));
+    }
+
+    [Theory]
+    [InlineData("case(true:Created,true:2026-10-13T00:00:00Z)", 1)]
+    [InlineData("case(false:Created,true:2026-10-13T00:00:00Z)", 13)]
+    [InlineData("case(false:2026-10-13T00:00:00Z,true:Created)", 1)]
+    [InlineData("case(false:Created,true:case(true:2026-10-13T00:00:00Z))", 13)]
+    [InlineData("case(true:date(Offset),true:2026-10-13)", 2)]
+    [InlineData("case(false:date(Offset),true:2026-10-13)", 13)]
+    [InlineData("case(true:date(Created),true:date(Offset))", 1)]
+    public void Case_UnifiesDateResults(string expression, int day)
+    {
+        CaseItem input = new() { Created = new(2026, 10, 1), Offset = new(2026, 10, 2, 3, 4, 5, TimeSpan.Zero) };
+        Assert.Equal(day, Evaluate<int?>($"day({expression})", input));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Case_ConvertsTimestampLiteralsToTheConfiguredTimeZone(bool parameterize)
+    {
+        ODataQuerySettings settings = new()
+        {
+            HandleNullPropagation = HandleNullPropagationOption.True,
+            EnableConstantParameterization = parameterize,
+            TimeZone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(5), "test", "test"),
+        };
+        DateTime? result = Evaluate<DateTime?>("case(false:Created,true:2026-10-13T22:00:00Z)", new(), settings);
+        Assert.Equal(new DateTime(2026, 10, 14, 3, 0, 0), result);
+    }
+
+    [Theory]
+    [InlineData("case(true:time(Offset),true:01:02:03)", 3)]
+    [InlineData("case(false:time(Offset),true:01:02:03)", 1)]
+    [InlineData("case(true:time(Created))", 6)]
+    [InlineData("case(true:Opening,true:01:02:03)", 9)]
+    [InlineData("case(true:time(OptionalOffset),true:01:02:03)", null)]
+    public void Case_UnifiesTimeResults(string expression, int? hour)
+    {
+        CaseItem input = new() { Created = new(2026, 10, 1, 6, 0, 0), Offset = new(2026, 10, 2, 3, 4, 5, TimeSpan.Zero) };
+        Assert.Equal(hour, Evaluate<TimeOnly?>(expression, input)?.Hour);
+    }
+
+    [Fact]
+    public void Case_PreservesDateFunctionSemantics()
+    {
+        CaseItem input = new() { Offset = new(2026, 10, 2, 23, 4, 5, TimeSpan.FromHours(-3)) };
+        Assert.Equal(new DateOnly(2026, 10, 2), Evaluate<DateOnly?>("case(true:date(Offset))", input));
+        Assert.Null(Evaluate<DateOnly?>("case(true:date(OptionalOffset),true:2026-10-13)", input));
+        Assert.True(Evaluate<bool?>("case(true:date(Offset),true:2026-10-13) eq 2026-10-02", input));
+    }
+
+    [Theory]
+    [InlineData("case(true:Created,true:Offset)")]
+    [InlineData("case(true:Created,true:2026-10-13)")]
+    public void Case_RejectsIncompatibleDateResults(string expression)
+    {
+        Assert.Throws<ODataException>(() => Evaluate<object>(expression, new()));
+    }
+
     [Fact]
     public void Case_RespectsFunctionCallDepth()
     {
@@ -158,6 +253,11 @@ public class CaseItem
     public CaseStatus Status { get; set; }
     public Guid Token { get; set; }
     public DateOnly Date { get; set; }
+    public DateTime Created { get; set; }
+    public DateTimeOffset Offset { get; set; }
+    public DateTimeOffset? OptionalOffset { get; set; }
+    [Column(TypeName = "time")]
+    public TimeSpan Opening { get; set; } = TimeSpan.FromHours(9);
     public CaseAddress Address { get; set; }
 }
 

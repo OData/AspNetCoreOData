@@ -328,12 +328,13 @@ internal static class ExpressionBinderHelper
 
         if (querySettings.HandleNullPropagation == HandleNullPropagationOption.True)
         {
-            // only null propagation generates conditional expressions
+            // A null-propagation guard returns null when its test is true. Other conditional expressions, such as
+            // those bound for 'case', hold a result there and must be kept.
             if (expression.NodeType == ExpressionType.Conditional)
             {
                 // make sure to skip the DateTime IFF clause
                 ConditionalExpression conditionalExpr = (ConditionalExpression)expression;
-                if (conditionalExpr.Test.NodeType != ExpressionType.OrElse)
+                if (conditionalExpr.Test.NodeType != ExpressionType.OrElse && conditionalExpr.IfTrue is ConstantExpression { Value: null })
                 {
                     expression = conditionalExpr.IfFalse;
                     Contract.Assert(expression != null);
