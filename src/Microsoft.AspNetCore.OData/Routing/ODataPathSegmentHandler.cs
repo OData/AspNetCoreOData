@@ -265,7 +265,7 @@ public class ODataPathSegmentHandler : PathSegmentHandler
     }
 
     /// <summary>
-    /// Handle a <see cref="FilterSegment"/> without changing the collection's navigation source.
+    /// Handle a <see cref="FilterSegment"/> and record the filtered collection's navigation source.
     /// </summary>
     /// <param name="segment">The segment to handle.</param>
     /// <exception cref="ODataException">The filter uses a parameter alias or a $count with a nested $filter or $search.</exception>
@@ -273,8 +273,9 @@ public class ODataPathSegmentHandler : PathSegmentHandler
     {
         Contract.Assert(segment != null);
 
-        var expression = (SingleValueNode)segment.Expression.Accept(new FilterPathTranslator());
-        var filter = new FilterSegment(expression, segment.RangeVariable, new ODataPath(segment).NavigationSource());
+        SingleValueNode expression = (SingleValueNode)segment.Expression.Accept(new FilterPathTranslator());
+        IEdmNavigationSource navigationSource = segment.GetNavigationSource();
+        FilterSegment filter = new FilterSegment(expression, segment.RangeVariable, navigationSource);
 
         // Escape delimiters and whitespace that URL parsers strip from the decoded literal.
         _pathUriLiteral.Add(filter.LiteralText.Replace("%", "%25")
@@ -285,6 +286,7 @@ public class ODataPathSegmentHandler : PathSegmentHandler
             .Replace("\t", "%09")
             .Replace("\r", "%0D")
             .Replace("\n", "%0A"));
+        _navigationSource = navigationSource;
     }
 
     /// <summary>
@@ -435,16 +437,41 @@ public class ODataPathSegmentHandler : PathSegmentHandler
 
         public override QueryNode Visit(BinaryOperatorNode nodeIn)
         {
-            var left = (SingleValueNode)nodeIn.Left.Accept(this);
-            var right = (SingleValueNode)nodeIn.Right.Accept(this);
-            if (right is BinaryOperatorNode or ConvertNode { Source: BinaryOperatorNode })
+            // Preserve equal-precedence grouping, e.g. 10 sub (5 sub 2).
+            return new BinaryOperatorNode(nodeIn.OperatorKind,
+                TranslateOperand(nodeIn.Left), ParenthesizeBinary(TranslateOperand(nodeIn.Right)));
+        }
+
+        public override QueryNode Visit(InNode nodeIn)
+        {
+            // "in" binds more tightly than arithmetic, e.g. (ID add 1) in (2,3).
+            return new InNode(ParenthesizeBinary(TranslateOperand(nodeIn.Left)),
+                (CollectionNode)nodeIn.Right.Accept(this));
+        }
+
+        public override QueryNode Visit(CollectionOpenPropertyAccessNode nodeIn)
+        {
+            return new CollectionOpenPropertyAccessNode(
+                (SingleValueNode)nodeIn.Source.Accept(this), nodeIn.Name, nodeIn.CollectionType);
+        }
+
+        private SingleValueNode TranslateOperand(SingleValueNode operand)
+        {
+            // ODataLib omits $it as a property prefix. As a value it must be written explicitly.
+            if (operand is ResourceRangeVariableReferenceNode { Name: "$it" } it)
             {
-                // ODataLib 8.x flattens equal-precedence operands, e.g. 10 sub (5 sub 2).
-                // An unnamed call writes just the parentheses on this serialization-only tree.
-                right = new SingleValueFunctionCallNode(string.Empty, new[] { right }, right.TypeReference);
+                return new ConstantNode(it.Name, it.Name, it.TypeReference);
             }
 
-            return new BinaryOperatorNode(nodeIn.OperatorKind, left, right);
+            return (SingleValueNode)operand.Accept(this);
+        }
+
+        private static SingleValueNode ParenthesizeBinary(SingleValueNode operand)
+        {
+            // An unnamed call writes just the parentheses on this serialization-only tree.
+            return operand is BinaryOperatorNode or ConvertNode { Source: BinaryOperatorNode }
+                ? new SingleValueFunctionCallNode(string.Empty, new[] { operand }, operand.TypeReference)
+                : operand;
         }
     }
 }

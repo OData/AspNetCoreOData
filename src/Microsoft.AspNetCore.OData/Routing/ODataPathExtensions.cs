@@ -120,7 +120,12 @@ public static class ODataPathExtensions
                 return typeSegment.NavigationSource;
             }
 
-            if (segment is PropertySegment or FilterSegment)
+            if (segment is FilterSegment filter)
+            {
+                return filter.GetNavigationSource();
+            }
+
+            if (segment is PropertySegment)
             {
                 continue;
             }
@@ -129,6 +134,12 @@ public static class ODataPathExtensions
         }
 
         return null;
+    }
+
+    internal static IEdmNavigationSource GetNavigationSource(this FilterSegment segment)
+    {
+        // ODataLib exposes the filter's target through the path, even for a single segment.
+        return new ODataPath(segment).NavigationSource();
     }
 
     /// <summary>

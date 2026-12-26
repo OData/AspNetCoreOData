@@ -41,6 +41,26 @@ public class ODataPathSegmentHandlerTests
     }
 
     [Fact]
+    public void PathHandlers_UseNavigationSourceOfStandaloneFilterSegment()
+    {
+        // Arrange
+        var model = new Models.CustomersModelWithInheritance();
+        var uri = new Uri("Customers/$filter(ID gt 1)", UriKind.Relative);
+        var filter = Assert.IsType<FilterSegment>(new ODataUriParser(model.Model, uri).ParsePath().LastSegment);
+        var literal = new ODataPathSegmentHandler();
+        var navigation = new ODataPathNavigationSourceHandler();
+
+        // Act
+        literal.Handle(filter);
+        navigation.Handle(filter);
+
+        // Assert
+        Assert.Same(model.Customers, new ODataPath(filter).GetNavigationSource());
+        Assert.Same(model.Customers, literal.NavigationSource);
+        Assert.Same(model.Customers, navigation.NavigationSource);
+    }
+
+    [Fact]
     public void ODataPathSegmentHandler_Handles_MetadataSegment()
     {
         // Arrange
