@@ -250,6 +250,18 @@ public class ODataPathNavigationSourceHandler : PathSegmentHandler
     }
 
     /// <summary>
+    /// Handle a <see cref="FilterSegment"/> and record the filtered collection's navigation source.
+    /// </summary>
+    /// <param name="segment">The segment to handle.</param>
+    public override void Handle(FilterSegment segment)
+    {
+        Contract.Assert(segment != null);
+
+        NavigationSource = segment.GetNavigationSource();
+        _path.Add(segment.Identifier);
+    }
+
+    /// <summary>
     /// Handle a <see cref="CountSegment"/>.
     /// </summary>
     /// <param name="segment">The segment to handle.</param>
