@@ -123,6 +123,42 @@ public class LinkGeneratorHelpersTests
     }
 
     [Fact]
+    public void CreateODataLink_PreservesResourceOperandInFilter()
+    {
+        // Arrange & Act
+        var (_, path) = RoundTripFilter("Customers/$filter($it ne null)");
+
+        // Assert
+        var comparison = Assert.IsType<BinaryOperatorNode>(Assert.IsType<FilterSegment>(path[1]).Expression);
+        Assert.Equal(BinaryOperatorKind.NotEqual, comparison.OperatorKind);
+        Assert.Equal("$it", Assert.IsType<ResourceRangeVariableReferenceNode>(comparison.Left).Name);
+    }
+
+    [Fact]
+    public void CreateODataLink_PreservesOpenCollectionInFilter()
+    {
+        // Arrange & Act
+        var (_, path) = RoundTripFilter("Orders/$filter(Amount in DynamicAmounts)");
+
+        // Assert
+        var expression = Assert.IsType<InNode>(Assert.IsType<FilterSegment>(path[1]).Expression);
+        var values = Assert.IsType<CollectionOpenPropertyAccessNode>(expression.Right);
+        Assert.Equal("DynamicAmounts", values.Name);
+        Assert.Equal(EdmPrimitiveTypeKind.Int32, values.ItemType.PrimitiveKind());
+    }
+
+    [Fact]
+    public void CreateODataLink_PreservesCompoundLeftOperandOfIn()
+    {
+        // Arrange & Act
+        var (_, path) = RoundTripFilter("Customers/$filter((ID add 1) in (2,3))");
+
+        // Assert
+        var expression = Assert.IsType<InNode>(Assert.IsType<FilterSegment>(path[1]).Expression);
+        Assert.Equal(BinaryOperatorKind.Add, Assert.IsType<BinaryOperatorNode>(expression.Left).OperatorKind);
+    }
+
+    [Fact]
     public void CreateODataLink_PreservesKeyAsSegmentAfterFilter()
     {
         // Arrange & Act
