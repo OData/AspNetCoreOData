@@ -74,6 +74,7 @@ public class ODataQueryOptionTests
     [InlineData("$orderby")]
     [InlineData("$skip")]
     [InlineData("$top")]
+    [InlineData("$skiptoken")]
     public void CtorODataQueryOption_ThrowsIfEmptyQueryOptionValue(string queryName)
     {
         // Arrange

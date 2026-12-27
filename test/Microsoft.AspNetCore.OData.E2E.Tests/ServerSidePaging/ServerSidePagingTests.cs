@@ -792,6 +792,24 @@ public class SkipTokenPagingTests : WebApiTestBase<SkipTokenPagingTests>
         return builder.GetEdmModel();
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20")]
+    public async Task EmptySkipToken_ReturnsBadRequest(string skipToken)
+    {
+        // Arrange
+        HttpClient client = CreateClient();
+        HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, "/prefix/SkipTokenPagingS1Customers?$skiptoken=" + skipToken);
+
+        // Act
+        HttpResponseMessage response = await client.SendAsync(request);
+        string content = await response.Content.ReadAsStringAsync();
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("The value for OData query '$skiptoken' cannot be empty.", content);
+    }
+
     [Fact]
     public async Task VerifySkipTokenPagingOrderedByNullableProperty()
     {
