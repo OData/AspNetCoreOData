@@ -1,1 +1,5 @@
+Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.AsyncPagingBufferSize.get -> int
+Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.AsyncPagingBufferSize.set -> void
+Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.EnableAsyncPaging.get -> bool
+Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.EnableAsyncPaging.set -> void
 static Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataMessageSizeLimit(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) -> Microsoft.AspNetCore.Builder.IApplicationBuilder

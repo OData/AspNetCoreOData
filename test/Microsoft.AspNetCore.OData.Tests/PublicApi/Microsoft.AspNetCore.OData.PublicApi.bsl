@@ -1533,6 +1533,8 @@ public class Microsoft.AspNetCore.OData.Query.EnableQueryAttribute : Microsoft.A
 	Microsoft.AspNetCore.OData.Query.AllowedLogicalOperators AllowedLogicalOperators  { public get; public set; }
 	string AllowedOrderByProperties  { public get; public set; }
 	Microsoft.AspNetCore.OData.Query.AllowedQueryOptions AllowedQueryOptions  { public get; public set; }
+	int AsyncPagingBufferSize  { public get; public set; }
+	bool EnableAsyncPaging  { public get; public set; }
 	bool EnableConstantParameterization  { public get; public set; }
 	bool EnableCorrelatedSubqueryBuffering  { public get; public set; }
 	bool EnableQueryValidationErrorLogging  { public get; public set; }

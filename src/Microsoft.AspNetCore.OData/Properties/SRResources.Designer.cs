@@ -23,6 +23,18 @@ namespace Microsoft.AspNetCore.OData {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
     internal class SRResources {
+
+        internal static string AsyncPagingAlreadyEnumerated {
+            get {
+                return ResourceManager.GetString("AsyncPagingAlreadyEnumerated", resourceCulture);
+            }
+        }
+
+        internal static string AsyncPagingStreamQueryNotSupported {
+            get {
+                return ResourceManager.GetString("AsyncPagingStreamQueryNotSupported", resourceCulture);
+            }
+        }
         
         private static global::System.Resources.ResourceManager resourceMan;
         

@@ -109,6 +109,8 @@ public class ProductsController : ODataController
 
 For more examples (including Minimal API samples) see the `sample` folder in this repository.
 
+MVC OData actions can opt into [asynchronous server-driven paging](docs/async-paging.md) without changing the default paging behavior.
+
 ---
 
 ## Samples

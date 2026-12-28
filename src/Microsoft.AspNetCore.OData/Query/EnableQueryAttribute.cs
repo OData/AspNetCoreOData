@@ -22,9 +22,11 @@ using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.OData.Abstracts;
 using Microsoft.AspNetCore.OData.Common;
 using Microsoft.AspNetCore.OData.Edm;
 using Microsoft.AspNetCore.OData.Extensions;
+using Microsoft.AspNetCore.OData.Query.Container;
 using Microsoft.AspNetCore.OData.Results;
 using Microsoft.AspNetCore.OData.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -304,6 +306,12 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
 
                     if (queryResult != null)
                     {
+                        if (queryResult is IAsyncPagingResult)
+                        {
+                            // Aggregation wrappers are not model types; retain the original type for formatter selection.
+                            responseContent.DeclaredType = request.ODataFeature().ApplyClause != null ? responseContent.DeclaredType ?? responseContent.Value.GetType() : queryResult.GetType();
+                        }
+
                         responseContent.Value = queryResult;
                     }
                 }
@@ -544,6 +552,29 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
 
         // apply the query
         IEnumerable enumerable = responseValue as IEnumerable;
+        bool asyncPaging = EnableAsyncPaging && request.ODataFeature().Path != null && queryContext.ElementType is IEdmStructuredType &&
+            !queryContext.ElementClrType.IsValueType && singleResultCollection == null && responseValue is not PageResult;
+        if (asyncPaging && enumerable == null && TypeHelper.IsAsyncEnumerableType(responseValue.GetType()))
+        {
+            int pageSize = queryOptions.GetPageSize(_querySettings);
+            if (pageSize > 0)
+            {
+                object streamResult;
+                bool previousDeferPaging = queryOptions.DeferPaging;
+                try
+                {
+                    queryOptions.DeferPaging = true;
+                    streamResult = ApplyQuery(entity: responseValue, queryOptions: queryOptions);
+                }
+                finally
+                {
+                    queryOptions.DeferPaging = previousDeferPaging;
+                }
+
+                return queryOptions.FinalizeAsyncPaging(streamResult, AsyncPagingBufferSize);
+            }
+        }
+
         if (enumerable == null || responseValue is string || responseValue is byte[])
         {
             // response is not a collection; we only support $select and $expand on single entities.
@@ -565,7 +596,22 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
         {
             // response is a collection.
             IQueryable queryable = (enumerable as IQueryable) ?? enumerable.AsQueryable();
-            queryable = ApplyQuery(queryable, queryOptions);
+            bool deferPaging = asyncPaging && queryOptions.Count?.Value != true && !request.IsCountRequest() && AsyncPagingHelper.SupportsAsync(queryable);
+            bool previousDeferPaging = queryOptions.DeferPaging;
+            try
+            {
+                queryOptions.DeferPaging = deferPaging;
+                queryable = ApplyQuery(queryable, queryOptions);
+            }
+            finally
+            {
+                queryOptions.DeferPaging = previousDeferPaging;
+            }
+
+            if (deferPaging && queryable != null)
+            {
+                return queryOptions.FinalizeAsyncPaging(queryable, AsyncPagingBufferSize);
+            }
 
             if (request.IsCountRequest())
             {
@@ -622,6 +668,12 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
         if (queryOptions == null)
         {
             throw Error.ArgumentNull("queryOptions");
+        }
+
+        if (queryOptions.DeferPaging && entity is not IEnumerable && TypeHelper.IsAsyncEnumerableType(entity.GetType()))
+        {
+            queryOptions.SetDeferredPaging(queryOptions.GetPageSize(_querySettings), _querySettings.EnableConstantParameterization);
+            return entity;
         }
 
         return queryOptions.ApplyTo(entity, _querySettings);
@@ -733,7 +785,16 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
         ControllerActionDescriptor actionDescriptor,
         HttpRequest request)
     {
-        Type elementClrType = GetElementType(responseValue, singleResultCollection, actionDescriptor);
+        Type elementClrType;
+        if (EnableAsyncPaging && request.ODataFeature().Path != null && singleResultCollection == null && responseValue is not IEnumerable &&
+            TypeHelper.IsAsyncEnumerableType(responseValue.GetType()) && TypeHelper.IsCollection(responseValue.GetType(), out Type asyncElementType))
+        {
+            elementClrType = asyncElementType;
+        }
+        else
+        {
+            elementClrType = GetElementType(responseValue, singleResultCollection, actionDescriptor);
+        }
 
         IEdmModel model = GetModel(elementClrType, request, actionDescriptor);
         if (model == null)

@@ -25,6 +25,7 @@ public partial class EnableQueryAttribute
 
     // query settings
     private ODataQuerySettings _querySettings;
+    private int _asyncPagingBufferSize = 1;
 
     /// <summary>
     /// Enables a controller action to support OData query parameters.
@@ -33,6 +34,43 @@ public partial class EnableQueryAttribute
     {
         _validationSettings = new ODataValidationSettings();
         _querySettings = new ODataQuerySettings();
+    }
+
+    /// <summary>
+    /// Gets or sets whether eligible MVC OData collection responses use asynchronous server-driven paging.
+    /// </summary>
+    /// <remarks>
+    /// The default is false. When enabled, page enumeration is deferred until serialization for async-capable
+    /// sources. Count requests and nested collection paging retain their existing execution behavior.
+    /// Bare async streams support offset paging, not query-provider composition or skip tokens.
+    /// Execution failures after response writing starts cannot be converted into a query error response.
+    /// </remarks>
+    public bool EnableAsyncPaging { get; set; }
+
+    /// <summary>
+    /// Gets or sets the maximum number of items prefetched for asynchronous paging. The default is 1.
+    /// </summary>
+    /// <remarks>
+    /// Applies only when <see cref="EnableAsyncPaging"/> is enabled. Larger values opt into bounded read-ahead,
+    /// capped by the remaining page and top limit. Filling a buffer can delay response writing and change error timing.
+    /// Reads remain sequential; no background producer is started.
+    /// Values greater than 1 buffer object references, not copies. Items and their serialized values/resources must
+    /// remain valid and unchanged until consumed by serialization and continuation generation.
+    /// For borrowed or reused rows, keep the buffer at 1 for bare streams or project each item into an
+    /// application-owned stable snapshot before prefetch. The library does not clone items.
+    /// </remarks>
+    public int AsyncPagingBufferSize
+    {
+        get => _asyncPagingBufferSize;
+        set
+        {
+            if (value < 1)
+            {
+                throw Error.ArgumentMustBeGreaterThanOrEqualTo(nameof(AsyncPagingBufferSize), value, 1);
+            }
+
+            _asyncPagingBufferSize = value;
+        }
     }
 
     /// <summary>
