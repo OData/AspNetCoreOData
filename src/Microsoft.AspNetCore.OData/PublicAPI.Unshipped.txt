@@ -2,4 +2,7 @@ Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.AsyncPagingBufferSize.get 
 Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.AsyncPagingBufferSize.set -> void
 Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.EnableAsyncPaging.get -> bool
 Microsoft.AspNetCore.OData.Query.EnableQueryAttribute.EnableAsyncPaging.set -> void
+virtual Microsoft.AspNetCore.OData.Query.Expressions.QueryBinder.BindResourceConstantNode(Microsoft.OData.UriParser.ResourceConstantNode node, Microsoft.AspNetCore.OData.Query.Expressions.QueryBinderContext context) -> System.Linq.Expressions.Expression
+virtual Microsoft.AspNetCore.OData.Query.Validator.FilterQueryValidator.ValidateResourceConstantNode(Microsoft.OData.UriParser.ResourceConstantNode resourceConstantNode, Microsoft.AspNetCore.OData.Query.Validator.FilterValidatorContext validatorContext) -> void
+virtual Microsoft.AspNetCore.OData.Query.Validator.FilterQueryValidator.ValidateCollectionConstantNode(Microsoft.OData.UriParser.CollectionConstantNode collectionConstantNode, Microsoft.AspNetCore.OData.Query.Validator.FilterValidatorContext validatorContext) -> void
 static Microsoft.AspNetCore.OData.ODataApplicationBuilderExtensions.UseODataMessageSizeLimit(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) -> Microsoft.AspNetCore.Builder.IApplicationBuilder
