@@ -571,6 +571,15 @@ public partial class EnableQueryAttribute : ActionFilterAttribute
                     queryOptions.DeferPaging = previousDeferPaging;
                 }
 
+                if (request.IsCountRequest())
+                {
+                    long? count = request.ODataFeature().TotalCount;
+                    if (count.HasValue)
+                    {
+                        return count.Value;
+                    }
+                }
+
                 return queryOptions.FinalizeAsyncPaging(streamResult, AsyncPagingBufferSize);
             }
         }

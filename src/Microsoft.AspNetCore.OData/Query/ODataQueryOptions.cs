@@ -61,6 +61,7 @@ public class ODataQueryOptions
 
     private int? _deferredPageSize;
     private bool _deferredParameterize;
+    private long? _deferredTop;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ODataQueryOptions"/> class based on the incoming request and some metadata information from
@@ -503,7 +504,7 @@ public class ODataQueryOptions
         int pageSize = GetPageSize(querySettings);
         if (DeferPaging)
         {
-            SetDeferredPaging(pageSize, querySettings.EnableConstantParameterization);
+            SetDeferredPaging(pageSize, querySettings.EnableConstantParameterization, IsAvailableODataQueryOption(Top, querySettings, AllowedQueryOptions.Top) ? Top.Value : null);
             return result;
         }
 
@@ -533,11 +534,12 @@ public class ODataQueryOptions
         return pageSize;
     }
 
-    internal void SetDeferredPaging(int pageSize, bool parameterize)
+    internal void SetDeferredPaging(int pageSize, bool parameterize, long? top = null)
     {
         (Request.ODataFeature() as ODataFeature).QueryOptions = this;
         _deferredPageSize = pageSize > 0 ? pageSize : null;
         _deferredParameterize = parameterize;
+        _deferredTop = top;
     }
 
     internal object FinalizeAsyncPaging(object result, int bufferSize = 1)
@@ -550,11 +552,19 @@ public class ODataQueryOptions
         int pageSize = _deferredPageSize.Value;
         if (result is IQueryable queryable)
         {
-            if (Count?.Value != true && !Request.IsCountRequest() && AsyncPagingHelper.SupportsAsync(queryable))
+            Type resultElementType = queryable.ElementType;
+            if (Count?.Value != true && !Request.IsCountRequest() && AsyncPagingHelper.SupportsAsync(queryable) &&
+                (resultElementType.IsSelectExpandWrapper(out _) || resultElementType.IsGroupByWrapper() || Context.Model.GetEdmType(resultElementType) is IEdmStructuredType))
             {
                 IQueryable limited = ExpressionHelpers.Take(queryable, checked(pageSize + 1), queryable.ElementType, _deferredParameterize);
                 if (AsyncPagingHelper.SupportsAsync(limited))
                 {
+                    // Bound allocation without limiting results added by an ApplyQuery override after base composition.
+                    if (_deferredTop.HasValue)
+                    {
+                        bufferSize = (int)Math.Min(bufferSize, Math.Max(1L, _deferredTop.Value));
+                    }
+
                     return AsyncPagingHelper.Create(limited, limited.ElementType, pageSize, bufferSize: bufferSize);
                 }
             }

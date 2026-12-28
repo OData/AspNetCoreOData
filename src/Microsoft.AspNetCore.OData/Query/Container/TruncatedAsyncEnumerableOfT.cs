@@ -99,6 +99,7 @@ internal sealed class TruncatedAsyncEnumerable<T> : IAsyncEnumerable<T>, IAsyncP
             }
 
             yield return item;
+            cancellationToken.ThrowIfCancellationRequested();
             count++;
             if (--remaining == 0)
             {

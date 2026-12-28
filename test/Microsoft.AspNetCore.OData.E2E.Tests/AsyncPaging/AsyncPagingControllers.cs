@@ -151,6 +151,26 @@ public class AsyncPagingController : ODataController
     [HttpGet("async/PrefetchRows")]
     public IQueryable<AsyncPagingRow> Prefetch() => _context.Rows;
 
+    [EnableQuery(PageSize = 100000, EnableAsyncPaging = true, AsyncPagingBufferSize = 100000)]
+    [HttpGet("async/LargePrefetchRows")]
+    public IQueryable<AsyncPagingRow> LargePrefetch() => _context.Rows;
+
+    [IgnoredTopAsyncQuery]
+    [HttpGet("async/IgnoredTopRows")]
+    public IQueryable<AsyncPagingRow> IgnoredTop() => _context.Rows;
+
+    [AppendedAsyncQuery]
+    [HttpGet("async/AppendedRows")]
+    public IQueryable<AsyncPagingRow> Appended() => _context.Rows;
+
+    [PrimitiveProjectionAsyncQuery]
+    [HttpGet("async/ProjectedRows")]
+    public IActionResult Projected() => Ok(_context.Rows);
+
+    [PrimitiveProjectionAsyncQuery(EnableAsyncPaging = false)]
+    [HttpGet("async/LegacyProjectedRows")]
+    public IActionResult LegacyProjected() => Ok(_context.Rows);
+
     [EnableQuery(PageSize = 2, EnableAsyncPaging = true)]
     [HttpGet("async/Rows/NS.Ids()")]
     public IQueryable<int> Ids() => _context.Rows.Select(row => row.Id);
@@ -247,6 +267,7 @@ public class AsyncPagingController : ODataController
 
     [QueryableAsyncStreamQuery]
     [HttpGet("async/QueryableStreamRows")]
+    [HttpGet("async/QueryableStreamRows/$count")]
     public IAsyncEnumerable<AsyncPagingRow> QueryableStream(string tag) => Stream(tag);
 
     [EnableQuery(PageSize = 2, EnableAsyncPaging = true)]
@@ -417,6 +438,41 @@ public class BufferedAsyncQueryAttribute : EnableQueryAttribute
     }
 
     public override IQueryable ApplyQuery(IQueryable queryable, ODataQueryOptions queryOptions) => base.ApplyQuery(queryable, queryOptions).Cast<AsyncPagingRow>().ToList().AsQueryable();
+}
+
+public class PrimitiveProjectionAsyncQueryAttribute : EnableQueryAttribute
+{
+    public PrimitiveProjectionAsyncQueryAttribute()
+    {
+        EnableAsyncPaging = true;
+        PageSize = 2;
+    }
+
+    public override IQueryable ApplyQuery(IQueryable queryable, ODataQueryOptions queryOptions) => base.ApplyQuery(queryable, queryOptions).Cast<AsyncPagingRow>().Select(row => row.Name);
+}
+
+public class IgnoredTopAsyncQueryAttribute : EnableQueryAttribute
+{
+    public IgnoredTopAsyncQueryAttribute()
+    {
+        EnableAsyncPaging = true;
+        PageSize = 2;
+        AsyncPagingBufferSize = 64;
+    }
+
+    public override IQueryable ApplyQuery(IQueryable queryable, ODataQueryOptions queryOptions) => queryOptions.ApplyTo(queryable, new ODataQuerySettings { PageSize = PageSize }, AllowedQueryOptions.Top);
+}
+
+public class AppendedAsyncQueryAttribute : EnableQueryAttribute
+{
+    public AppendedAsyncQueryAttribute()
+    {
+        EnableAsyncPaging = true;
+        PageSize = 2;
+        AsyncPagingBufferSize = 64;
+    }
+
+    public override IQueryable ApplyQuery(IQueryable queryable, ODataQueryOptions queryOptions) => base.ApplyQuery(queryable, queryOptions).Cast<AsyncPagingRow>().Concat(queryable.Cast<AsyncPagingRow>().Where(row => row.Id > 1));
 }
 
 public class OwnedAsyncQueryAttribute : EnableQueryAttribute

@@ -99,6 +99,30 @@ public class TruncatedAsyncEnumerableTests
     }
 
     [Fact]
+    public async Task CancellationAfterYieldDoesNotAdvanceTheSourceAgain()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var source = new GatedSource();
+        var page = new TruncatedAsyncEnumerable<int>(source, 2, false, 0, null);
+        await using var cursor = page.GetAsyncEnumerator(cancellation.Token);
+        ValueTask<bool> first = cursor.MoveNextAsync();
+        var pending = await source.Pending.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(first.IsCompleted);
+        pending.SetResult(true);
+        Assert.True(await first);
+        Assert.Equal(1, cursor.Current);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await cursor.MoveNextAsync());
+
+        Assert.Equal(1, source.Reads);
+        Assert.False(source.Pending.Reader.TryRead(out _));
+        Assert.Equal(1, source.Disposals);
+        Assert.False(page.IsCompleted);
+        Assert.False(page.IsTruncated);
+    }
+
+    [Fact]
     public async Task CancellationReachesSourceAndDisposesIt()
     {
         var source = new ObservedSource(5);

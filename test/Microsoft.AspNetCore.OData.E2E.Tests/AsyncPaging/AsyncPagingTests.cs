@@ -5,7 +5,9 @@
 //------------------------------------------------------------------------------
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -34,7 +36,7 @@ public class AsyncPagingTests : WebApiTestBase<AsyncPagingTests>
     {
         var builder = new ODataConventionModelBuilder();
         builder.Namespace = "NS";
-        foreach (string name in new[] { "Rows", "PrefetchRows", "PrefetchStreamRows", "BorrowedStreamRows", "SnapshotStreamRows", "TypedRows", "ObjectRows", "AsyncOnlyRows", "MemoryRows", "LegacyRows", "FalseRows", "SyncRows", "NoPageRows", "StreamRows", "ActionStreamRows", "FilteredStreamRows", "OwnedStreamRows", "QueryableStreamRows", "ComposedRows", "BufferedRows", "OwnedRows", "PageRows" })
+        foreach (string name in new[] { "Rows", "PrefetchRows", "LargePrefetchRows", "IgnoredTopRows", "AppendedRows", "ProjectedRows", "LegacyProjectedRows", "PrefetchStreamRows", "BorrowedStreamRows", "SnapshotStreamRows", "TypedRows", "ObjectRows", "AsyncOnlyRows", "MemoryRows", "LegacyRows", "FalseRows", "SyncRows", "NoPageRows", "StreamRows", "ActionStreamRows", "FilteredStreamRows", "OwnedStreamRows", "QueryableStreamRows", "ComposedRows", "BufferedRows", "OwnedRows", "PageRows" })
         {
             builder.EntitySet<AsyncPagingRow>(name);
         }
@@ -81,6 +83,89 @@ public class AsyncPagingTests : WebApiTestBase<AsyncPagingTests>
         app.UseODataBatching();
         app.UseRouting();
         app.UseEndpoints(endpoints => endpoints.MapControllers());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task EffectiveTopAvoidsOversizedPrefetchAllocation(int top)
+    {
+        using var client = CreateClient();
+        using var buffers = new PagingBufferListener();
+        using var response = await client.GetAsync($"async/LargePrefetchRows?$top={top}&requireAsync=true&tag={Guid.NewGuid()}");
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        var body = JObject.Parse(text);
+        Assert.Equal(Enumerable.Range(1, top), body["value"].Select(row => (int)row["Id"]));
+        Assert.Null(body["@odata.nextLink"]);
+        Assert.Equal(0, Volatile.Read(ref buffers.Rents));
+    }
+
+    [Theory]
+    [InlineData("IgnoredTopRows", 0, 1)]
+    [InlineData("IgnoredTopRows", 1, 1)]
+    [InlineData("AppendedRows", 0, 2)]
+    [InlineData("AppendedRows", 1, 1)]
+    public async Task PrefetchAllocationLimitDoesNotOverrideCustomComposition(string endpoint, int top, int first)
+    {
+        using var client = CreateClient();
+        using var buffers = new PagingBufferListener();
+        using var response = await client.GetAsync($"async/{endpoint}?$top={top}&requireAsync=true&tag={Guid.NewGuid()}");
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        var body = JObject.Parse(text);
+        Assert.Equal(new[] { first, first + 1 }, body["value"].Select(row => (int)row["Id"]));
+        Assert.Equal(endpoint == "IgnoredTopRows" ? 1 : 0, Volatile.Read(ref buffers.Rents));
+    }
+
+    [Theory]
+    [InlineData("ProjectedRows")]
+    [InlineData("LegacyProjectedRows")]
+    public async Task PrimitiveProjectionOverrideKeepsSynchronousPaging(string endpoint)
+    {
+        using var client = CreateClient();
+        string tag = Guid.NewGuid().ToString();
+        string url = $"async/{endpoint}?$top=3&tag={tag}";
+        var names = new List<string>();
+        int pages = 0;
+        while (url != null)
+        {
+            using var response = await client.GetAsync(url);
+            string text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+            var body = JObject.Parse(text);
+            names.AddRange(body["value"].Values<string>());
+            url = (string)body["@odata.nextLink"];
+            if (url != null)
+            {
+                Assert.Contains("$skip=2", url);
+                Assert.Contains("$top=1", url);
+            }
+
+            Assert.InRange(++pages, 1, 2);
+        }
+
+        Assert.Equal(new[] { "Row1", "Row2", "Row3" }, names);
+        Assert.Equal(2, pages);
+        var stats = JObject.Parse(await client.GetStringAsync("async-paging/stats/" + tag));
+        Assert.Equal(0, (int)stats["asyncCommands"]);
+        Assert.True((int)stats["syncCommands"] > 0);
+    }
+
+    [Fact]
+    public async Task StreamQueryOverrideCountSegmentReturnsScalar()
+    {
+        using var client = CreateClient();
+        string tag = Guid.NewGuid().ToString();
+        using var response = await client.GetAsync($"async/QueryableStreamRows/$count?$filter=Id ge 3&tag={tag}");
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        Assert.Equal("3", text);
+        var stats = JObject.Parse(await client.GetStringAsync("async-paging/stats/" + tag));
+        Assert.Equal(1, (int)stats["queryHooks"]);
+        Assert.Equal(0, (int)stats["enumerators"]);
+        Assert.Equal(0, (int)stats["asyncCommands"]);
+        Assert.True((int)stats["syncCommands"] > 0);
     }
 
     [Theory]
@@ -678,5 +763,25 @@ public class AsyncPagingTests : WebApiTestBase<AsyncPagingTests>
         Assert.Contains("Async paging source failed", exception.ToString());
         var stats = JObject.Parse(await client.GetStringAsync("async-paging/stats/" + tag));
         Assert.Equal(1, (int)stats["disposals"]);
+    }
+
+    private sealed class PagingBufferListener : EventListener
+    {
+        private readonly int _poolId = ArrayPool<AsyncPagingRow>.Shared.GetHashCode();
+        public int Rents;
+
+        protected override void OnEventSourceCreated(EventSource eventSource)
+        {
+            if (eventSource.Name == "System.Buffers.ArrayPoolEventSource") EnableEvents(eventSource, EventLevel.Verbose);
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        {
+            // BufferRented payload: buffer ID, buffer size, pool ID, bucket ID.
+            if (eventData.EventId == 1 && eventData.Payload?.Count >= 3 && eventData.Payload[2] is int poolId && poolId == _poolId)
+            {
+                Interlocked.Increment(ref Rents);
+            }
+        }
     }
 }
