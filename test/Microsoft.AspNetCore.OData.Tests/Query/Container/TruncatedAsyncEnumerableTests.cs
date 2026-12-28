@@ -283,40 +283,47 @@ public class TruncatedAsyncEnumerableTests
         var source = new GatedSource { BlockDisposal = true };
         var page = new TruncatedAsyncEnumerable<int>(source, 2, false, 0, null, 64);
         await using var cursor = page.GetAsyncEnumerator(cancellation.Token);
-        ValueTask<bool> first = cursor.MoveNextAsync();
-        Assert.False(first.IsCompleted);
-        for (int read = 0; read < 3; read++)
+        try
         {
-            var pending = await source.Pending.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            ValueTask<bool> first = cursor.MoveNextAsync();
             Assert.False(first.IsCompleted);
-            pending.SetResult(true);
-        }
+            for (int read = 0; read < 3; read++)
+            {
+                var pending = await source.Pending.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.False(first.IsCompleted);
+                pending.SetResult(true);
+            }
 
-        Assert.True(await first);
-        Assert.Equal(1, cursor.Current);
-        Assert.True(await cursor.MoveNextAsync());
-        Assert.Equal(2, cursor.Current);
-        Assert.Equal(3, source.Reads);
-        Assert.False(source.Pending.Reader.TryRead(out _));
-        ValueTask<bool> finish = cursor.MoveNextAsync();
-        await source.Disposing.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.False(finish.IsCompleted);
-        Assert.False(page.IsCompleted);
-        if (cancelDuringDisposal) cancellation.Cancel();
-        source.ReleaseDisposal.SetResult(true);
-        if (cancelDuringDisposal)
-        {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await finish);
+            Assert.True(await first);
+            Assert.Equal(1, cursor.Current);
+            Assert.True(await cursor.MoveNextAsync());
+            Assert.Equal(2, cursor.Current);
+            Assert.Equal(3, source.Reads);
+            Assert.False(source.Pending.Reader.TryRead(out _));
+            ValueTask<bool> finish = cursor.MoveNextAsync();
+            await source.Disposing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(finish.IsCompleted);
             Assert.False(page.IsCompleted);
-        }
-        else
-        {
-            Assert.False(await finish);
-            Assert.True(page.IsCompleted);
-        }
+            if (cancelDuringDisposal) cancellation.Cancel();
+            source.ReleaseDisposal.SetResult(true);
+            if (cancelDuringDisposal)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await finish);
+                Assert.False(page.IsCompleted);
+            }
+            else
+            {
+                Assert.False(await finish);
+                Assert.True(page.IsCompleted);
+            }
 
-        Assert.True(page.IsTruncated);
-        Assert.Equal(1, source.Disposals);
+            Assert.True(page.IsTruncated);
+            Assert.Equal(1, source.Disposals);
+        }
+        finally
+        {
+            source.ReleaseDisposal.TrySetResult(true);
+        }
     }
 
     [Fact]
