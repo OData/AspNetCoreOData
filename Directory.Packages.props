@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <ODataLibPackageVersion>9.0.0</ODataLibPackageVersion>
+    <ODataLibPackageVersion>9.1.2</ODataLibPackageVersion>
     <ODataLibPackageDependency>[$(ODataLibPackageVersion), 10.0.0)</ODataLibPackageDependency>
     <ODataModelBuilderPackageVersion>3.0.0</ODataModelBuilderPackageVersion>
     <ODataModelBuilderPackageDependency>[$(ODataModelBuilderPackageVersion), 4.0.0)</ODataModelBuilderPackageDependency>
