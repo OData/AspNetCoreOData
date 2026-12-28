@@ -54,6 +54,9 @@ public class ODataDeserializerContext
     /// </summary>
     public TimeZoneInfo TimeZone { get; set; }
 
+    // Applies only to the root update resource, not identity-bearing nested resources.
+    internal bool IgnoreEntityKeys { get; set; }
+
     internal bool IsDeltaOfT
     {
         get

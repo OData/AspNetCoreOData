@@ -92,7 +92,18 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
             as ODataResourceWrapper;
         Contract.Assert(topLevelResource != null);
 
-        return ReadInline(topLevelResource, structuredType, readContext);
+        try
+        {
+            // Nested resources share the request but may need their keys for identification.
+            readContext.IgnoreEntityKeys = readContext.IsDeltaOfT &&
+                structuredType.IsEntity() &&
+                (HttpMethods.IsPatch(readContext.Request?.Method) || HttpMethods.IsPut(readContext.Request?.Method));
+            return ReadInline(topLevelResource, structuredType, readContext);
+        }
+        finally
+        {
+            readContext.IgnoreEntityKeys = false;
+        }
     }
 
     /// <inheritdoc />
@@ -270,6 +281,12 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
             if (readContext.IsDeltaOfT || readContext.IsDeltaDeleted)
             {
                 IEnumerable<string> updatablePoperties = model.GetAllProperties(structuredType.StructuredDefinition());
+                if (readContext.IgnoreEntityKeys && structuredType.IsEntity())
+                {
+                    // Exclude keys before Delta construction so PATCH cannot copy supplied keys and PUT cannot reset omitted keys.
+                    IEnumerable<string> keyNames = structuredType.AsEntity().Key().Select(key => model.GetClrPropertyName(key));
+                    updatablePoperties = updatablePoperties.Except(keyNames);
+                }
 
                 if (structuredType.IsOpen())
                 {
@@ -529,6 +546,22 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
         if (readContext == null)
         {
             throw new ArgumentNullException(nameof(readContext));
+        }
+
+        if (readContext.IgnoreEntityKeys && structuredType.IsEntity())
+        {
+            IEdmProperty property = structuredType.StructuredDefinition().ResolveProperty(structuralProperty.Name);
+            if (property != null)
+            {
+                string propertyName = readContext.Model.GetClrPropertyName(property);
+                foreach (IEdmStructuralProperty key in structuredType.AsEntity().Key())
+                {
+                    if (String.Equals(propertyName, readContext.Model.GetClrPropertyName(key), StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                }
+            }
         }
 
         DeserializationHelpers.ApplyProperty(structuralProperty, structuredType, resource, DeserializerProvider, readContext);
@@ -866,7 +899,8 @@ public class ODataResourceDeserializer : ODataEdmTypeDeserializer
 
         if (resourceWrapper == null ||
             resourceWrapper.Resource == null ||
-            resourceWrapper.Resource.Id == null)
+            resourceWrapper.Resource.Id == null ||
+            readContext.IgnoreEntityKeys)
         {
             return resourceWrapper;
         }

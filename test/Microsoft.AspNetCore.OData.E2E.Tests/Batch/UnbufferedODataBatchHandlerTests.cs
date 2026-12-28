@@ -5,11 +5,14 @@
 // </copyright>
 //------------------------------------------------------------------------------
 
+using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OData.Batch;
 using Microsoft.AspNetCore.OData.E2E.Tests.Commons;
 using Microsoft.AspNetCore.OData.TestCommon;
@@ -23,6 +26,19 @@ namespace Microsoft.AspNetCore.OData.E2E.Tests.Batch;
 
 public class UnbufferedBatchHandlerCUDBatchTests : WebApiTestBase<UnbufferedBatchHandlerCUDBatchTests>
 {
+    private static readonly string[] requestContextHeaders =
+    {
+        "Authorization",
+        "Cookie",
+        "Proxy-Authorization",
+        "X-MS-Client-Principal",
+        "X-MS-API-ROLE",
+        "X-Forwarded-For",
+        "X-MS-Client-Principal-Id",
+        "X-MS-TOKEN-AAD-ID-TOKEN",
+        "X-MS-TOKEN-GOOGLE-ACCESS-TOKEN",
+    };
+
     private static IEdmModel edmModel;
 
     public UnbufferedBatchHandlerCUDBatchTests(WebApiTestFixture<UnbufferedBatchHandlerCUDBatchTests> fixture)
@@ -47,6 +63,26 @@ public class UnbufferedBatchHandlerCUDBatchTests : WebApiTestBase<UnbufferedBatc
     {
         app.UseODataBatching();
         app.UseRouting();
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Headers.ContainsKey("X-Test-Capture-Authentication-Headers"))
+            {
+                foreach (string headerName in requestContextHeaders)
+                {
+                    string value = context.Request.Headers[headerName].ToString();
+                    context.Response.Headers["X-Observed-" + headerName] =
+                        string.IsNullOrEmpty(value) ? "<absent>" : value;
+                }
+
+                context.Response.Headers["X-Observed-Accept"] = context.Request.Headers.Accept.ToString();
+                context.Response.Headers["X-Observed-X-MS-CORRELATION-ID"] =
+                    context.Request.Headers["X-MS-CORRELATION-ID"].ToString();
+                context.Response.Headers["X-Observed-X-Control-Header"] =
+                    context.Request.Headers["X-Control-Header"].ToString();
+            }
+
+            await next();
+        });
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapControllers();
@@ -62,6 +98,162 @@ public class UnbufferedBatchHandlerCUDBatchTests : WebApiTestBase<UnbufferedBatc
         builder.MaxDataServiceVersion = builder.DataServiceVersion;
         builder.Namespace = typeof(DefaultBatchCustomer).Namespace;
         return builder.GetEdmModel();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task BatchSubRequestAuthenticationHeaders_RespectOuterRequest(bool useJsonBatch, bool includeOuterHeaders)
+    {
+        IDictionary<string, string> observedHeaders = await SendAuthenticationHeaderBatchAsync(
+            useJsonBatch,
+            includeOuterHeaders);
+
+        foreach (string headerName in requestContextHeaders)
+        {
+            Assert.Equal(
+                includeOuterHeaders ? GetOuterHeaderValue(headerName) : "<absent>",
+                observedHeaders[headerName]);
+        }
+
+        Assert.Equal("application/json", observedHeaders["Accept"]);
+        Assert.Equal("inner-correlation", observedHeaders["X-MS-CORRELATION-ID"]);
+        Assert.Equal("inner-control", observedHeaders["X-Control-Header"]);
+    }
+
+    private async Task<IDictionary<string, string>> SendAuthenticationHeaderBatchAsync(
+        bool useJsonBatch,
+        bool includeOuterHeaders)
+    {
+        HttpClient client = CreateClient();
+        HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "UnbufferedBatch/$batch");
+        request.Headers.TryAddWithoutValidation("X-Test-Capture-Authentication-Headers", "true");
+
+        if (includeOuterHeaders)
+        {
+            foreach (string headerName in requestContextHeaders)
+            {
+                request.Headers.TryAddWithoutValidation(headerName, GetOuterHeaderValue(headerName));
+            }
+        }
+
+        request.Content = useJsonBatch
+            ? CreateJsonAuthenticationHeaderBatchContent()
+            : CreateMultipartAuthenticationHeaderBatchContent();
+        request.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse(
+            useJsonBatch ? "application/json" : "multipart/mixed"));
+
+        HttpResponseMessage response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var observedHeaders = new Dictionary<string, string>();
+        Stream responseStream = await response.Content.ReadAsStreamAsync();
+        IODataResponseMessage responseMessage = new ODataMessageWrapper(responseStream, response.Content.Headers);
+        using ODataMessageReader messageReader = new ODataMessageReader(
+            responseMessage,
+            new ODataMessageReaderSettings(),
+            edmModel);
+        ODataBatchReader batchReader = messageReader.CreateODataBatchReader();
+
+        while (batchReader.Read())
+        {
+            if (batchReader.State == ODataBatchReaderState.Operation)
+            {
+                ODataBatchOperationResponseMessage operationMessage = batchReader.CreateOperationResponseMessage();
+                Assert.Equal(StatusCodes.Status200OK, operationMessage.StatusCode);
+                foreach (string headerName in requestContextHeaders)
+                {
+                    observedHeaders[headerName] = operationMessage.GetHeader("X-Observed-" + headerName);
+                }
+
+                observedHeaders["Accept"] = operationMessage.GetHeader("X-Observed-Accept");
+                observedHeaders["X-MS-CORRELATION-ID"] =
+                    operationMessage.GetHeader("X-Observed-X-MS-CORRELATION-ID");
+                observedHeaders["X-Control-Header"] =
+                    operationMessage.GetHeader("X-Observed-X-Control-Header");
+            }
+        }
+
+        Assert.Equal(requestContextHeaders.Length + 3, observedHeaders.Count);
+        return observedHeaders;
+    }
+
+    private static string GetOuterHeaderValue(string headerName)
+    {
+        return headerName switch
+        {
+            "Authorization" => "Bearer outer-user",
+            "Cookie" => "session=outer",
+            "Proxy-Authorization" => "Basic outer-proxy",
+            "X-MS-Client-Principal" => "outer-principal",
+            "X-MS-API-ROLE" => "outer-role",
+            "X-Forwarded-For" => "203.0.113.10",
+            "X-MS-Client-Principal-Id" => "outer-principal-id",
+            "X-MS-TOKEN-AAD-ID-TOKEN" => "outer-aad-token",
+            "X-MS-TOKEN-GOOGLE-ACCESS-TOKEN" => "outer-google-token",
+            _ => throw new InvalidDataException("Unknown request context header."),
+        };
+    }
+
+    private static HttpContent CreateMultipartAuthenticationHeaderBatchContent()
+    {
+        const string boundary = "batch_unbuffered_authentication_headers";
+        var content = new StringContent(
+            $@"--{boundary}
+Content-Type: application/http
+Content-Transfer-Encoding: binary
+
+GET http://localhost/UnbufferedBatch/DefaultBatchCustomers(1) HTTP/1.1
+Host: localhost
+Authorization: Bearer inner-admin
+Cookie: session=inner
+Proxy-Authorization: Basic inner-proxy
+X-MS-Client-Principal: inner-principal
+X-MS-API-ROLE: inner-role
+X-Forwarded-For: 198.51.100.99
+X-MS-Client-Principal-Id: inner-principal-id
+X-MS-TOKEN-AAD-ID-TOKEN: inner-aad-token
+x-Ms-ToKeN-GoOgLe-AcCeSs-ToKeN: inner-google-token
+X-MS-CORRELATION-ID: inner-correlation
+X-Control-Header: inner-control
+Accept: application/json
+
+
+--{boundary}--");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/mixed;boundary={boundary}");
+        return content;
+    }
+
+    private static HttpContent CreateJsonAuthenticationHeaderBatchContent()
+    {
+        var content = new StringContent(
+            @"{
+  ""requests"": [
+    {
+      ""id"": ""1"",
+      ""method"": ""GET"",
+      ""url"": ""http://localhost/UnbufferedBatch/DefaultBatchCustomers(1)"",
+      ""headers"": {
+        ""Authorization"": ""Bearer inner-admin"",
+        ""Cookie"": ""session=inner"",
+        ""Proxy-Authorization"": ""Basic inner-proxy"",
+        ""X-MS-Client-Principal"": ""inner-principal"",
+        ""X-MS-API-ROLE"": ""inner-role"",
+        ""X-Forwarded-For"": ""198.51.100.99"",
+        ""X-MS-Client-Principal-Id"": ""inner-principal-id"",
+        ""X-MS-TOKEN-AAD-ID-TOKEN"": ""inner-aad-token"",
+        ""x-Ms-ToKeN-GoOgLe-AcCeSs-ToKeN"": ""inner-google-token"",
+        ""X-MS-CORRELATION-ID"": ""inner-correlation"",
+        ""X-Control-Header"": ""inner-control"",
+        ""Accept"": ""application/json""
+      }
+    }
+  ]
+}");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json");
+        return content;
     }
 
     [Fact]

@@ -16,6 +16,24 @@ namespace Microsoft.AspNetCore.OData.Deltas;
 /// </summary>
 public abstract class Delta : DynamicObject, IDelta
 {
+    // These hooks participate only in Delta<T>'s operation-scoped nested copy.
+    // The defaults preserve the legacy behavior of other IDelta implementations.
+    internal virtual bool CollectNonReusableDeltas(ref HashSet<Delta> nonReusableDeltas)
+    {
+        return false;
+    }
+
+    internal virtual bool IsCurrentInstance(object instance)
+    {
+        return false;
+    }
+
+    internal virtual bool TryCopyChangedValues(object original, Delta classificationRoot, ref bool? classificationComplete, ref HashSet<Delta> nonReusableDeltas, out object result)
+    {
+        result = null;
+        return false;
+    }
+
     /// <summary>
     /// DeltaKind for the objects part of the DeltaResourceSet Payload.
     /// </summary>
@@ -106,4 +124,5 @@ public abstract class Delta : DynamicObject, IDelta
     /// Gets the nested resources changed at this level.
     /// </summary>
     public abstract IDictionary<string, object> GetDeltaNestedNavigationProperties();
+
 }

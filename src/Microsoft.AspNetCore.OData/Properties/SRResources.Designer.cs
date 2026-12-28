@@ -997,6 +997,15 @@ namespace Microsoft.AspNetCore.OData {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The number of $select and $expand items in the request exceeds the maximum number allowed of &apos;{0}&apos;. To increase the limit, set the &apos;{1}&apos; property on EnableQueryAttribute or ODataValidationSettings..
+        /// </summary>
+        internal static string MaxSelectExpandNodeCountExceeded {
+            get {
+                return ResourceManager.GetString("MaxSelectExpandNodeCountExceeded", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Cannot find the services container for the non-OData route. This can occur when using OData components on the non-OData route and is usually a configuration issue. Call EnableDependencyInjection() to enable OData components on non-OData routes. This may also occur when a request was mistakenly handled by the ASP.NET Core routing layer instead of the OData routing layer, for instance the URL does not include the OData route prefix configured via a call to MapODataServiceRoute()..
         /// </summary>
         internal static string MissingNonODataContainer {
@@ -1419,6 +1428,15 @@ namespace Microsoft.AspNetCore.OData {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to The parameter alias expansion count exceeds the maximum allowed value of &apos;{0}&apos;..
+        /// </summary>
+        internal static string ParameterAliasExpansionLimitExceeded {
+            get {
+                return ResourceManager.GetString("ParameterAliasExpansionLimitExceeded", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to Parameter template &apos;{0}&apos; in segment &apos;{1}&apos; does not start with &apos;{{&apos; or ends with &apos;}}&apos;..
         /// </summary>

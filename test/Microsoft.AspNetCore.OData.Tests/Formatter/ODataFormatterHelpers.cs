@@ -145,6 +145,7 @@ public static class ODataFormatterHelpers
         services.AddSingleton<IODataDeserializerProvider, ODataDeserializerProvider>();
 
         services.AddSingleton<ODataResourceDeserializer>();
+        services.AddSingleton<ODataDeltaResourceSetDeserializer>();
         services.AddSingleton<ODataEnumDeserializer>();
         services.AddSingleton<ODataPrimitiveDeserializer>();
         services.AddSingleton<ODataResourceSetDeserializer>();

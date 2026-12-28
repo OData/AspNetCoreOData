@@ -6,7 +6,6 @@
 //------------------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -50,8 +49,8 @@ internal static class RequestPreferenceHelpers
             pageSize = GetMaxPageSize(preferences, MaxPageSize);
             if (pageSize < 0)
             {
-                // maxpagesize supersedes odata.maxpagesize, so only fall back to odata.maxpagesize
-                // when no maxpagesize preference was supplied.
+                // A parsed maxpagesize takes precedence, including zero (which is ignored rather than falling back).
+                // Only an absent or unparseable maxpagesize allows fallback to odata.maxpagesize.
                 pageSize = GetMaxPageSize(preferences, ODataMaxPageSize);
             }
 
@@ -63,34 +62,98 @@ internal static class RequestPreferenceHelpers
         return false;
     }
 
-    private static int GetMaxPageSize(IEnumerable<string> preferences, string preferenceHeaderName)
+    private static int GetMaxPageSize(StringValues preferences, string preferenceHeaderName)
     {
         const int Failed = -1;
-        string maxPageSize = preferences.FirstOrDefault(s => s.IndexOf(preferenceHeaderName, StringComparison.OrdinalIgnoreCase) >= 0);
-        if (String.IsNullOrEmpty(maxPageSize))
+        // Repeated Prefer headers can produce multiple values; search them in order.
+        foreach (string preference in preferences)
         {
-            return Failed;
-        }
-        else
-        {
-            int index = maxPageSize.IndexOf(preferenceHeaderName, StringComparison.OrdinalIgnoreCase) + preferenceHeaderName.Length;
-            String value = String.Empty;
-            // A bare token (e.g. "Prefer: maxpagesize" with no "=value"), should not throw
-            if (index < maxPageSize.Length && maxPageSize[index++] == '=')
+            if (String.IsNullOrEmpty(preference))
             {
-                while (index < maxPageSize.Length && Char.IsDigit(maxPageSize[index]))
+                continue;
+            }
+
+            int matchIndex = IndexOfPreferenceName(preference, preferenceHeaderName);
+            if (matchIndex < 0)
+            {
+                continue;
+            }
+
+            int index = matchIndex + preferenceHeaderName.Length;
+            int start = index;
+            int length = 0;
+            // A bare token (e.g. "Prefer: maxpagesize" with no "=value"), should not throw
+            if (index < preference.Length && preference[index++] == '=')
+            {
+                start = index;
+                while (index < preference.Length && Char.IsDigit(preference[index]))
                 {
-                    value += maxPageSize[index++];
+                    index++;
                 }
+
+                length = index - start;
             }
 
             int pageSize = -1;
-            if (Int32.TryParse(value, out pageSize))
+            // Preserve the existing digit boundary and culture-sensitive parsing, including custom signs.
+            if (Int32.TryParse(preference.AsSpan(start, length), out pageSize))
             {
                 return pageSize;
             }
+
+            return Failed;
         }
+
         return Failed;
+    }
+
+    // Returns the index of the first preference token outside quoted strings, or -1 when it is absent.
+    private static int IndexOfPreferenceName(string preference, string preferenceHeaderName)
+    {
+        bool inQuotes = false;
+        // Only the start of a header value or an unquoted comma can begin a preference; whitespace is ignored.
+        bool atPreferenceStart = true;
+        for (int i = 0; i < preference.Length; i++)
+        {
+            char c = preference[i];
+            if (inQuotes)
+            {
+                if (c == '\\')
+                {
+                    // Skip the escaped character so an escaped quote does not end the quoted string.
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inQuotes = false;
+                }
+            }
+            else if (c == '"')
+            {
+                inQuotes = true;
+                atPreferenceStart = false;
+            }
+            else if (c == ',')
+            {
+                atPreferenceStart = true;
+            }
+            else if (!Char.IsWhiteSpace(c))
+            {
+                if (atPreferenceStart && preference.AsSpan(i).StartsWith(preferenceHeaderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    int end = i + preferenceHeaderName.Length;
+                    // Reject longer names, but retain the existing handling of bare tokens and parameter separators.
+                    if (end == preference.Length || preference[end] is '=' or ',' or ';' || Char.IsWhiteSpace(preference[end]))
+                    {
+                        return i;
+                    }
+                }
+
+                atPreferenceStart = false;
+            }
+        }
+
+        return -1;
     }
 
     internal static string GetRequestPreferHeader(IHeaderDictionary headers)

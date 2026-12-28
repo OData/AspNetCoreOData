@@ -135,6 +135,19 @@ public class ApplyQueryValidator : IApplyQueryValidator
 
     private static void ValidateAggregateExpression(AggregateExpressionBase aggregateExpression, ODataQueryContext context, ODataValidationSettings validationSettings)
     {
+        ValidateAggregateExpression(
+            aggregateExpression,
+            context,
+            validationSettings,
+            new QueryNodeRestrictionValidator.PathContext(context.TargetProperty, context.TargetStructuredType));
+    }
+
+    private static void ValidateAggregateExpression(
+        AggregateExpressionBase aggregateExpression,
+        ODataQueryContext context,
+        ODataValidationSettings validationSettings,
+        QueryNodeRestrictionValidator.PathContext pathContext)
+    {
         if (aggregateExpression == null)
         {
             return;
@@ -142,17 +155,25 @@ public class ApplyQueryValidator : IApplyQueryValidator
 
         if (aggregateExpression is AggregateExpression singleAggregateExpression)
         {
-            QueryNodeRestrictionValidator.Validate(singleAggregateExpression.Expression, context, validationSettings);
+            QueryNodeRestrictionValidator.ValidateAndGetPathContext(
+                singleAggregateExpression.Expression,
+                context,
+                validationSettings,
+                pathContext);
         }
         else if (aggregateExpression is EntitySetAggregateExpression entitySetAggregateExpression)
         {
-            QueryNodeRestrictionValidator.Validate(entitySetAggregateExpression.Expression, context, validationSettings);
+            QueryNodeRestrictionValidator.PathContext entitySetPath = QueryNodeRestrictionValidator.ValidateAndGetPathContext(
+                entitySetAggregateExpression.Expression,
+                context,
+                validationSettings,
+                pathContext);
 
             if (entitySetAggregateExpression.Children != null)
             {
                 foreach (AggregateExpressionBase child in entitySetAggregateExpression.Children)
                 {
-                    ValidateAggregateExpression(child, context, validationSettings);
+                    ValidateAggregateExpression(child, context, validationSettings, entitySetPath);
                 }
             }
         }

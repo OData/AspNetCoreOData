@@ -7,10 +7,12 @@
 
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.OData.E2E.Tests.Extensions;
 using Microsoft.AspNetCore.OData.TestCommon;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.ModelBuilder;
 using Newtonsoft.Json.Linq;
@@ -78,6 +80,46 @@ public class ParameterAliasTest : WebApiTestBase<ParameterAliasTest>
         response = await client.GetAsync(requestUri);
         json = await response.Content.ReadAsObject<JObject>();
         Assert.Equal(1000, (long)json["value"]);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(32)]
+    public async Task FunctionRoute_ResolvesChainedParameterAliases(int count)
+    {
+        var query = new StringBuilder("/Trades/Microsoft.AspNetCore.OData.E2E.Tests.ParameterAlias.GetTradingVolume(productName=@p0,PortingCountryOrRegion=Microsoft.AspNetCore.OData.E2E.Tests.ParameterAlias.CountryOrRegion'USA')?");
+        for (int index = 0; index < count; index++)
+        {
+            if (index > 0)
+            {
+                query.Append('&');
+            }
+
+            query.Append("@p").Append(index).Append('=');
+            query.Append(index + 1 == count ? "'Rice'" : "@p" + (index + 1));
+        }
+
+        using var client = CreateClient();
+        using var response = await client.GetAsync(query.ToString());
+        var json = await response.Content.ReadAsObject<JObject>();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1000, (long)json["value"]);
+    }
+
+    [Theory]
+    [InlineData("@p0=@missing")]
+    [InlineData("@p0=@p0")]
+    [InlineData("@p0=@p1&@p1=@p0")]
+    public async Task FunctionRoute_RejectsUnresolvedParameterAliases(string query)
+    {
+        using var client = CreateClient();
+
+        var exception = await Assert.ThrowsAsync<ODataException>(
+            () => client.GetAsync("/Trades/Microsoft.AspNetCore.OData.E2E.Tests.ParameterAlias.GetTradingVolume(productName=@p0,PortingCountryOrRegion=Microsoft.AspNetCore.OData.E2E.Tests.ParameterAlias.CountryOrRegion'USA')?" + query));
+
+        Assert.Contains(query.Contains("@missing") ? "Missing the parameter alias '@missing'" : "The parameter alias '@p0' is in an infinite loop.", exception.Message);
     }
 
     [Theory]

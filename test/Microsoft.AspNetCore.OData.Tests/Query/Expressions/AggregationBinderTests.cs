@@ -185,6 +185,70 @@ public class AggregationBinderTests
             + ".Select($it => new AggregationWrapper() {GroupByContainer = $it.Key.GroupByContainer, Container = new AggregationPropertyContainer() {Name = CategoryID, Value = Convert(Convert($it).Sum($it => Convert(Convert($it.GroupByContainer.Next).Value))), Next = new LastInChain() {Name = SupplierID, Value = Convert(Convert($it).Sum($it => Convert(Convert($it.GroupByContainer).Value))), }, }, })");
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void FlattenReferencedPropertiesUsesSharedCursorOnlyForWideInputs(int count)
+    {
+        string[] aggregates =
+        {
+            "SupplierID with sum as A0",
+            "CategoryID with sum as A1",
+            "UnitPrice with max as A2",
+            "SupplierID with min as A3",
+            "CategoryID with average as A4",
+            "UnitPrice with min as A5",
+            "SupplierID with max as A6",
+            "CategoryID with min as A7",
+            "UnitPrice with average as A8"
+        };
+        IEdmModel model = GetModel<Product>();
+        ApplyClause clause = CreateApplyNode(
+            "groupby((ProductName), aggregate(" + string.Join(",", aggregates.Take(count)) + "))",
+            model,
+            typeof(Product));
+        QueryBinderContext context = new QueryBinderContext(
+            model,
+            new ODataQuerySettings { HandleNullPropagation = HandleNullPropagationOption.False },
+            typeof(Product));
+        var binder = new AggregationBinder();
+        IQueryable<Product> query = Enumerable.Empty<Product>().AsQueryable();
+
+        AggregationFlatteningResult result = binder.FlattenReferencedProperties(clause.Transformations.First(), query, context);
+
+        Assert.Equal(count, result.FlattenedPropertiesMapping.Count);
+        var edges = new HashSet<Expression>();
+        foreach (Expression mapped in result.FlattenedPropertiesMapping.Values)
+        {
+            Expression current = Assert.IsType<UnaryExpression>(mapped).Operand;
+            current = Assert.IsAssignableFrom<MemberExpression>(current).Expression;
+            while (current is UnaryExpression conversion)
+            {
+                current = conversion.Operand;
+            }
+
+            while (current is MemberExpression edge && (edge.Member.Name == "Next" || edge.Member.Name == "Next1"))
+            {
+                edges.Add(edge);
+                current = edge.Expression;
+                while (current is UnaryExpression conversion)
+                {
+                    current = conversion.Operand;
+                }
+            }
+        }
+
+        if (count <= 7)
+        {
+            Assert.True(edges.Count > count - 1);
+        }
+        else
+        {
+            Assert.Equal(count - 1, edges.Count);
+        }
+    }
+
     [Fact]
     public void NSCast_OnSingleEntity_GeneratesExpression_WithAsOperator()
     {

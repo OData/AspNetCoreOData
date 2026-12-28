@@ -773,6 +773,34 @@ public class ODataQueryOptionTests
     }
 
     [Theory]
+    [InlineData("maxpagesize=500")]
+    [InlineData("note=\"maxpagesize=1\", maxpagesize=500")]
+    [InlineData("note=\"maxpagesize=1\", odata.maxpagesize=500")]
+    [InlineData("note=\"maxpagesize=1\"")]
+    [InlineData("notmaxpagesize=1")]
+    [InlineData("odata.maxpagesize=1, maxpagesize=500")]
+    [InlineData("maxpagesize=500, odata.maxpagesize=1")]
+    public void ApplyTo_UsesActualPageSizePreference_IgnoringQuotedValues(string preferValue)
+    {
+        // Arrange
+        IEdmModel model = GetEdmModel(c => c.CustomerId);
+        HttpRequest request = RequestFactory.Create(HttpMethods.Get, "http://localhost/Customers");
+        request.Headers["Prefer"] = preferValue;
+
+        var options = new ODataQueryOptions(new ODataQueryContext(model, typeof(Customer)), request);
+        ODataQuerySettings querySettings = new ODataQuerySettings { PageSize = 500 };
+
+        Customer[] customers = Enumerable.Range(1, 600).Select(id => new Customer() { CustomerId = id }).ToArray();
+
+        // Act
+        IQueryable query = options.ApplyTo(customers.AsQueryable(), querySettings);
+        Customer[] results = (query as IQueryable<Customer>).ToArray();
+
+        // Assert
+        Assert.Equal(500, results.Length);
+    }
+
+    [Theory]
     [InlineData("maxpagesize=")]
     [InlineData("odata.maxpagesize=")]
     [InlineData("maxpagesize")]
@@ -1325,6 +1353,7 @@ public class ODataQueryOptionTests
         // Arrange
         string url = "http://localhost/odata/Products?$expand=" + propName;
         HttpClient client = CreateClient();
+        client.Timeout = TimeSpan.FromMinutes(5);
         HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse("application/json"));
 

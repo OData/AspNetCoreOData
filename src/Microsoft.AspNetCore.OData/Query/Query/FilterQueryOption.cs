@@ -115,11 +115,11 @@ public class FilterQueryOption
         {
             if (_filterClause == null)
             {
-                _filterClause = _queryOptionParser.ParseFilter();
-                SingleValueNode filterExpression = _filterClause.Expression.Accept(
+                FilterClause filterClause = _queryOptionParser.ParseFilter();
+                SingleValueNode filterExpression = filterClause.Expression.Accept(
                     new ParameterAliasNodeTranslator(_queryOptionParser.ParameterAliasNodes)) as SingleValueNode;
                 filterExpression = filterExpression ?? new ConstantNode(null);
-                _filterClause = new FilterClause(filterExpression, _filterClause.RangeVariable);
+                _filterClause = new FilterClause(filterExpression, filterClause.RangeVariable);
             }
 
             return _filterClause;
@@ -131,6 +131,8 @@ public class FilterQueryOption
     ///  Gets the raw $filter value.
     /// </summary>
     public string RawValue { get; private set; }
+
+    internal bool HasParameterAliases => _queryOptionParser?.ParameterAliasNodes.Count > 0;
 
     /// <summary>
     /// Apply the filter query to the given IQueryable.
@@ -187,5 +189,11 @@ public class FilterQueryOption
         {
             Validator.Validate(this, validationSettings);
         }
+    }
+
+    internal QueryNode GetFilterExpressionForDepthValidation()
+    {
+        // Use a fresh translation rather than re-enumerating the cached filter's translated arguments.
+        return _queryOptionParser.ParseFilter().Expression.Accept(new ParameterAliasNodeTranslator(_queryOptionParser.ParameterAliasNodes));
     }
 }

@@ -190,20 +190,8 @@ public class AggregationBinder : QueryBinder, IAggregationBinder, IFlatteningBin
                 Expression.Bind(sourceProperty, context.CurrentParameter)
             };
 
-        // Generated Select will be stack-like; meaning that first property in the list will be deepest one
-        // For example if we add $it.B.C, $it.B.D, Select will look like
-        // $it => new FlatteningWrapper() {
-        //     Source = $it,
-        //     Container = new {
-        //         Value = $it.B.C
-        //         Next = new {
-        //             Value = $it.B.D
-        //         }
-        //     }
-        // }
-
-        // We are generating references (in containerExpression) from the beginning of the Select ($it.Value, then $it.Next.Value etc.)
-        // We have proper match we need insert properties in reverse order
+        // Reverse storage preserves aggregate order during Root/Next/Next1 traversal.
+        // CreatePropertyAccess mirrors the balanced layout instead of assuming a Next chain.
 
         int aliasIdx = aggregateExpressions.Count - 1;
         NamedPropertyExpression[] properties = new NamedPropertyExpression[aggregateExpressions.Count];
@@ -216,28 +204,43 @@ public class AggregationBinder : QueryBinder, IAggregationBinder, IFlatteningBin
 
         MemberExpression containerExpression = Expression.Property(flatteningResult.RedefinedContextParameter, QueryConstants.GroupByWrapperGroupByContainerProperty);
 
-        for (int i = 0; i < aggregateExpressions.Count; i++)
+        // Tiny inputs keep indexed access to avoid cursor allocation.
+        using (IEnumerator<Expression> propertyAccesses = properties.Length > 7
+            ? AggregationPropertyContainer.EnumeratePropertyAccesses(containerExpression, properties.Length).GetEnumerator()
+            : null)
         {
-            AggregateExpression aggregateExpression = aggregateExpressions[i];
+            for (int i = 0; i < aggregateExpressions.Count; i++)
+            {
+                AggregateExpression aggregateExpression = aggregateExpressions[i];
 
-            string alias = string.Concat("Property", aliasIdx.ToString(CultureInfo.CurrentCulture)); // We just need unique alias, we aren't going to use it
+                string alias = string.Concat("Property", aliasIdx.ToString(CultureInfo.CurrentCulture)); // We just need unique alias, we aren't going to use it
 
-            // Add Value = $it.B.C
-            Expression propertyAccessExpression = BindAccessExpression(aggregateExpression.Expression, context);
-            Type type = propertyAccessExpression.Type;
-            propertyAccessExpression = WrapConvert(propertyAccessExpression);
-            properties[aliasIdx] = new NamedPropertyExpression(Expression.Constant(alias), propertyAccessExpression);
+                // Add Value = $it.B.C
+                Expression propertyAccessExpression = BindAccessExpression(aggregateExpression.Expression, context);
+                Type type = propertyAccessExpression.Type;
+                propertyAccessExpression = WrapConvert(propertyAccessExpression);
+                properties[aliasIdx] = new NamedPropertyExpression(Expression.Constant(alias), propertyAccessExpression);
 
-            // Save $it.Container.Next.Value for future use
-            UnaryExpression flattenedAccessExpression = Expression.Convert(
-                Expression.Property(
-                    // Convert necessary because the Value property is declared on inherited NamedProperty<T> class
-                    Expression.Convert(containerExpression, typeof(AggregationPropertyContainer)),
-                    QueryConstants.AggregationPropertyContainerValueProperty),
-                type);
-            containerExpression = Expression.Property(containerExpression, QueryConstants.AggregationPropertyContainerNextProperty);
-            flatteningResult.FlattenedPropertiesMapping.Add(aggregateExpression.Expression, flattenedAccessExpression);
-            aliasIdx--;
+                Expression propertyContainer;
+                if (propertyAccesses == null)
+                {
+                    propertyContainer = AggregationPropertyContainer.CreatePropertyAccess(containerExpression, aliasIdx, properties.Length);
+                }
+                else
+                {
+                    propertyAccesses.MoveNext();
+                    propertyContainer = propertyAccesses.Current;
+                }
+
+                UnaryExpression flattenedAccessExpression = Expression.Convert(
+                    Expression.Property(
+                        // Convert necessary because the Value property is declared on inherited NamedProperty<T> class
+                        Expression.Convert(propertyContainer, typeof(AggregationPropertyContainer)),
+                        QueryConstants.AggregationPropertyContainerValueProperty),
+                    type);
+                flatteningResult.FlattenedPropertiesMapping.Add(aggregateExpression.Expression, flattenedAccessExpression);
+                aliasIdx--;
+            }
         }
 
         PropertyInfo wrapperProperty = wrapperType.GetProperty(QueryConstants.GroupByWrapperGroupByContainerProperty);

@@ -93,41 +93,32 @@ public class ODataTemplateTranslateContext
     /// </summary>
     /// <param name="alias">The potential alias name.</param>
     /// <returns>The parameter alias name.</returns>
+    /// <remarks>
+    /// Resolves alias chains iteratively. Missing names and cycles retain their existing
+    /// <see cref="ODataException"/> behavior, while literals and null are returned unchanged.
+    /// </remarks>
     public string GetParameterAliasOrSelf(string alias)
     {
-        return GetParameterAliasOrSelf(alias, new HashSet<string>());
-    }
-
-    private string GetParameterAliasOrSelf(string alias, ISet<string> visited)
-    {
-        if (visited.Contains(alias))
+        HashSet<string> visited = new HashSet<string>();
+        while (true)
         {
-            // process "?@p1=@p2&@p2=@p1" infinite loop?
-            throw new ODataException(Error.Format(SRResources.InfiniteParameterAlias, alias));
+            if (!visited.Add(alias))
+            {
+                throw new ODataException(Error.Format(SRResources.InfiniteParameterAlias, alias));
+            }
+
+            if (alias == null || !alias.StartsWith("@", StringComparison.Ordinal))
+            {
+                return alias;
+            }
+
+            if (!HttpContext.Request.Query.TryGetValue(alias, out StringValues values))
+            {
+                throw new ODataException(Error.Format(SRResources.MissingParameterAlias, alias));
+            }
+
+            alias = values;
         }
-
-        visited.Add(alias);
-
-        if (alias == null)
-        {
-            return null;
-        }
-
-        // parameter alias starts with "@"
-        if (!alias.StartsWith("@", StringComparison.Ordinal))
-        {
-            return alias;
-        }
-
-        if (!HttpContext.Request.Query.TryGetValue(alias, out StringValues values))
-        {
-            throw new ODataException(Error.Format(SRResources.MissingParameterAlias, alias));
-        }
-
-        alias = values;
-
-        // Go to next level of parameter alias "?@p1=@p2&@p2=abc"
-        return GetParameterAliasOrSelf(alias, visited);
     }
 
     internal bool IsPartOfRouteTemplate(string part)

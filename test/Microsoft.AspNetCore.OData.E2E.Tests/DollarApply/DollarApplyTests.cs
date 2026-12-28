@@ -382,6 +382,98 @@ public class DollarApplyTests : WebApiTestBase<DollarApplyTests>
     [InlineData("defaultsql")]
     [InlineData("customsql")]
     [InlineData("nonflatteningsql")]
+    public async Task AggregateBranchesPreserveProviderTranslationAndAliasAccess(string routePrefix)
+    {
+        using var client = CreateClient();
+        using var response = await client.GetAsync(routePrefix + "/Sales?$apply=aggregate(Amount with sum as A0,Amount with min as A1,Id with sum as A2,Amount with average as A3,$count as A4,Product/TaxRate with min as A5,Product/TaxRate with max as A6)/filter(A0 eq 24 and A3 eq 3 and A6 eq 0.14)&$orderby=A2&$filter=A1 eq 1 and A4 eq 8 and A5 eq 0.06");
+        string text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var row = Assert.Single((JArray)JObject.Parse(text)["value"]);
+        decimal[] expected = { 24m, 1m, 36m, 3m, 8m, 0.06m, 0.14m };
+        for (int i = 0; i < 7; i++)
+        {
+            Assert.Equal(expected[i], (decimal)row["A" + i]);
+        }
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    [InlineData("defaultsql")]
+    [InlineData("customsql")]
+    [InlineData("nonflatteningsql")]
+    public async Task GroupedAggregateBranchesPreserveProviderTranslationAndAliasAccess(string routePrefix)
+    {
+        string aggregate = "groupby((Quarter),aggregate(Amount with sum as A0,Amount with min as A1,Id with sum as A2,Amount with average as A3,$count as A4,Product/TaxRate with min as A5,Product/TaxRate with max as A6,Amount with max as A7,Id with min as A8,Id with max as A9))";
+        string[] queries =
+        {
+            "?$apply=" + Uri.EscapeDataString(aggregate) + "&$orderby=A2 desc",
+            "?$apply=groupby((Quarter))/groupby((Values))",
+            "?$apply=" + Uri.EscapeDataString(aggregate + "/filter(A0 gt 4 and A3 gt 2.0 and A6 eq 0.14)") + "&$filter=A1 ge 1 and A4 eq 2 and A5 eq 0.06&$orderby=A2 desc",
+            "?$apply=" + Uri.EscapeDataString("filter(Id lt 0)/" + aggregate) + "&$orderby=A2 desc"
+        };
+        string[] quarters = { "2022-4", "2022-3", "2022-2", "2022-1" };
+        decimal[][] expected =
+        {
+            new decimal[] { 6m, 2m, 13m, 3m, 2m, 0.14m, 0.14m, 4m, 5m, 8m },
+            new decimal[] { 5m, 1m, 10m, 2.5m, 2m, 0.06m, 0.14m, 4m, 3m, 7m },
+            new decimal[] { 4m, 2m, 8m, 2m, 2m, 0.06m, 0.06m, 2m, 2m, 6m },
+            new decimal[] { 9m, 1m, 5m, 4.5m, 2m, 0.06m, 0.14m, 8m, 1m, 4m }
+        };
+        using (HttpClient client = CreateClient())
+        {
+            for (int phase = 0; phase < queries.Length; phase++)
+            {
+                using (HttpResponseMessage response = await client.GetAsync(routePrefix + "/Sales" + queries[phase]))
+                {
+                    string text = await response.Content.ReadAsStringAsync();
+                    if (phase == 1)
+                    {
+                        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                        continue;
+                    }
+
+                    Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+                    JArray rows = Assert.IsType<JArray>(JObject.Parse(text)["value"]);
+                    int[] indices = phase == 0 ? new[] { 0, 1, 2, 3 } : phase == 2 ? new[] { 1, 3 } : new int[0];
+                    Assert.True(indices.Length == rows.Count, $"Phase {phase}: {text}");
+                    for (int row = 0; row < rows.Count; row++)
+                    {
+                        Assert.Equal(quarters[indices[row]], (string)rows[row]["Quarter"]);
+                        Assert.Equal(JTokenType.Integer, rows[row]["A4"].Type);
+                        for (int alias = 0; alias < 10; alias++)
+                        {
+                            Assert.Equal(expected[indices[row]][alias], (decimal)rows[row]["A" + alias]);
+                        }
+                    }
+                }
+            }
+
+            string nestedApply = "groupby((Id,Year,Quarter,Amount,Product/Name,Customer/Id),aggregate($count as Rows))";
+            using (HttpResponseMessage response = await client.GetAsync(routePrefix + "/Sales?$apply=" + Uri.EscapeDataString(nestedApply) + "&$filter=Id eq 2 and Product/Name eq 'Sugar' and Customer/Id eq 'C1'"))
+            {
+                string text = await response.Content.ReadAsStringAsync();
+                Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+                JToken row = Assert.Single(Assert.IsType<JArray>(JObject.Parse(text)["value"]));
+                Assert.Equal(2, (int)row["Id"]);
+                Assert.Equal(2022, (int)row["Year"]);
+                Assert.Equal("2022-2", (string)row["Quarter"]);
+                Assert.Equal(2m, (decimal)row["Amount"]);
+                Assert.Equal("Sugar", (string)row["Product"]["Name"]);
+                Assert.Equal("C1", (string)row["Customer"]["Id"]);
+                Assert.Equal(1, (int)row["Rows"]);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    [InlineData("defaultsql")]
+    [InlineData("customsql")]
+    [InlineData("nonflatteningsql")]
     public async Task TestAggregateDollarCountAsync(string routePrefix)
     {
         // Arrange
@@ -1642,6 +1734,203 @@ public class DollarApplyTests : WebApiTestBase<DollarApplyTests>
         var result = content.GetValue("value") as JArray;
         Assert.NotNull(result);
         Assert.Equal(42, Assert.Single(result).Value<int>("CombinedProductNameLength"));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyComputeReturnsNullForUnknownScalarPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/compute(substring(Instance/AlternateName,0,20) as Result)";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.All(result, item => Assert.Equal(JTokenType.Null, item["Result"].Type));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyComputeReturnsNullForUnknownNestedPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/compute(substring(Instance/Profile/Label,0,20) as Result)";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.All(result, item => Assert.Equal(JTokenType.Null, item["Result"].Type));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyFilterDoesNotUseUnknownNestedCollectionPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/filter(Instance/Profile/Aliases/any(alias: alias eq 'admin'))";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Empty(result);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyComputeRetainsDynamicPropertiesAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/compute(Commission add 1 as Result)";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Equal(new[] { 251, 191, 371, 311 }, result.Select(item => item.Value<int>("Result")));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyComputeRetainsDynamicPropertiesAcrossMultipleTransformationsAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/compute(ItemId add 1 as NextId)/compute(Commission add NextId as Result)";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Equal(new[] { 252, 193, 374, 320 }, result.Select(item => item.Value<int>("Result")));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyFilterUsesDynamicCollectionPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/filter(Aliases/any(alias: alias eq 'ND'))";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Equal(1, Assert.Single(result).Value<int>("ItemId"));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyComputeUsesNestedDynamicPropertySourceAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/compute(Instance/Address/Commission add 1 as Result)";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Equal(new[] { 11, 21, 31, 41 }, result.Select(item => item.Value<int>("Result")));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyFilterUsesNestedDynamicCollectionPropertySourceAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/filter(Instance/Address/Aliases/any(alias: alias eq 'local'))";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Equal(1, Assert.Single(result).Value<int>("ItemId"));
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyGroupByReturnsNullForUnknownPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Employees?$apply=compute(Id as ItemId)/groupby((Instance/AlternateName))";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var content = await response.Content.ReadAsObject<JObject>();
+        var result = Assert.IsType<JArray>(content.GetValue("value"));
+        Assert.Single(result);
+        Assert.Equal(JTokenType.Null, result[0]["AlternateName"].Type);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("custom")]
+    [InlineData("nonflattening")]
+    public async Task ApplyGroupByRejectsUnknownTransformedPropertyAsync(string routePrefix)
+    {
+        // Arrange
+        var queryUrl = $"{routePrefix}/Sales?$apply=groupby((Quarter))/groupby((Values))";
+
+        // Act
+        var response = await SetupAndFireRequestAsync(queryUrl);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Theory]
