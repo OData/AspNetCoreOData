@@ -653,12 +653,15 @@ namespace Microsoft.AspNetCore.OData.Tests.Query.Validator
             // Arrange
             SelectExpandQueryValidator validator = new SelectExpandQueryValidator();
 
-            // Each level expands Child and selects P1-P4 (5 items). The 101-level tree exceeds ODataLib's
-            // parser depth limit before node-count validation; 100 levels stays within both limits at 500 items.
+            // Build a nested $expand tree where each of the N levels contributes one expanded navigation plus
+            // four selected properties (5 items per level). N = 101 levels yields 505 items, one band above the
+            // default limit of 500; N = 100 levels yields exactly 500. Moderate nesting is used so the item count
+            // is reached without an unusually deep tree. MaxExpansionDepth is disabled so only the count applies.
             string overLimitExpand = BuildNestedExpand(101); // 101 * 5 = 505 items
             string atLimitExpand = BuildNestedExpand(100);   // 100 * 5 = 500 items
 
-            // The parser rejects the deeper tree before ASP.NET Core's default node-count check.
+            // Act & Assert: the default settings (MaxSelectExpandNodeCount = 500) reject the over-limit request
+            // without any explicit configuration.
             ExceptionAssert.Throws<ODataException>(
                 () => validator.Validate(
                     new SelectExpandQueryOption(null, overLimitExpand, GetItemCountQueryContext()),
