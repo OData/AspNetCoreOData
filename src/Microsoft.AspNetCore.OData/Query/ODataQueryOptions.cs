@@ -1036,6 +1036,7 @@ public class ODataQueryOptions
                     RawValues.Format = kvp.Value;
                     break;
                 case "$skiptoken":
+                    ThrowIfEmpty(kvp.Value, "$skiptoken");
                     RawValues.SkipToken = kvp.Value;
                     SkipToken = new SkipTokenQueryOption(kvp.Value, Context);
                     break;
