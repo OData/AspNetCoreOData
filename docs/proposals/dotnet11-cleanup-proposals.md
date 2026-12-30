@@ -1,8 +1,36 @@
 # ASP.NET Core OData cleanup and .NET 11 proposals
 
+## Review first
+
+| Proposal | Change and value | Main review question |
+| --- | --- | --- |
+| [1. Cancellation](#asp-1) | Pass request tokens through response I/O and `/$query` reads; stop abandoned work. | Does cancellation retain the correct error and stream ownership? |
+| [2. Failure cleanup](#asp-2) | Release owned buffers and deserialization resources when operations fail. | Can cleanup run without masking the original failure? |
+| [3. Paging isolation](#asp-3) | Keep model-derived page sizes in request-local settings. | Can a reused filter retain a previous model's page size? |
+| [4. Service scopes](#asp-4) | Use consistent request scopes across Minimal API result/binding/batch paths. | Who owns each provider and when is it disposed? |
+| [9. .NET 11 compatibility](#asp-9) | Exercise the existing package on .NET 11 with relational query workloads. | Are translation, paging, and runtime behavior unchanged? |
+
+## Next decisions
+
+| Proposal | Change and value | Main review question |
+| --- | --- | --- |
+| [5. Model sharing](#asp-5) | Share inferred models only when configuration is endpoint-stable. | Does a callback depend on the current request? |
+| [6. Reflection setup](#asp-6) | Reuse collection setup and hoist Delta attribute discovery. | Are overload selection and mutable state preserved? |
+| [7. Negotiation](#asp-7) | Avoid modifying supplied media types; align headers with serialization. | Do headers describe the actual representation? |
+| [8. Feed sequencing](#asp-8) | Share sync/async setup without materializing feeds. | Are enumeration, counts, and next-link timing unchanged? |
+| [10. OpenAPI](#asp-10) | Describe OData envelopes from the EDM at endpoint construction. | Does the schema match actual projected/paged responses? |
+| [11. Binding/results](#asp-11) | Keep failed binding and explicit non-OData results out of query composition. | Are original status, body, and handler invocation preserved? |
+| [12. Async validation](#asp-12) | Demonstrate opt-in .NET 11 application-model validation. | Does custom binding participate without duplicate/PATCH validation? |
+| [13. Compression](#asp-13) | Exercise .NET 11 compression with streaming and body limits. | Are decompressed limits and failure responses correct? |
+
+## Evidence and examples
+
 ## Core cleanup
 
-### 1. Propagate cancellation through response I/O and POST /$query
+<a name="asp-1"></a>
+<details>
+<summary><strong>1. Propagate cancellation through response I/O and POST /$query</strong></summary>
+
 
 Batch response copying checks cancellation before a tokenless copy; formatter
 copy/flush also omit tokens. Query-body parsing reads without a token and
@@ -51,7 +79,12 @@ tokens; never write a second error payload after the response starts.
 
 Sources: [batch copy](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Batch/ODataBatchResponseItem.cs#L50-L63), [formatter copy/flush](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Formatter/ODataOutputFormatter.cs#L424-L432), [query parser](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/DefaultODataQueryRequestParser.cs#L39-L66), [batch contexts](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Batch/ODataBatchReaderExtensions.cs#L293-L351).
 
-### 2. Close owned resources on failed buffering and deserialization
+</details>
+
+<a name="asp-2"></a>
+<details>
+<summary><strong>2. Close owned resources on failed buffering and deserialization</strong></summary>
+
 
 Batch reconstruction allocates a destination `MemoryStream` before an awaited
 copy and transfers it only afterward. Batch response code releases
@@ -70,7 +103,12 @@ leak from this control-flow observation.
 
 Sources: [batch buffering](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Batch/ODataBatchReaderExtensions.cs#L210-L224), [response cleanup](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Batch/ODataBatchResponseItem.cs#L52-L63), [Minimal binding](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Extensions/HttpContextExtensions.cs#L249-L278), [MVC input formatting](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Formatter/ODataInputFormatter.cs#L129-L149).
 
-### 3. Keep model-bound paging out of shared filter settings
+</details>
+
+<a name="asp-3"></a>
+<details>
+<summary><strong>3. Keep model-bound paging out of shared filter settings</strong></summary>
+
 
 Registration stores a configured filter instance. Post-handler processing writes
 derived paging into `QuerySettings.ModelBoundPageSize`, without clearing it when
@@ -85,7 +123,12 @@ this state-retention path a reproduced request-isolation bug.
 
 Sources: [registration](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/ODataEndpointConventionBuilderExtensions.cs#L91-L100), [paging state](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryEndpointFilter.cs#L181-L233).
 
-### 4. Unify Minimal API provider ownership and request scopes
+</details>
+
+<a name="asp-4"></a>
+<details>
+<summary><strong>4. Unify Minimal API provider ownership and request scopes</strong></summary>
+
 
 Endpoint metadata lazily builds/stores a route provider. Request-provider
 resolution creates a scope, while result-only serialization can assign the
@@ -102,7 +145,12 @@ containers; never dispose caller-owned roots or substitute a global provider.
 
 Sources: [metadata provider](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/ODataMiniMetadata.cs#L68-L117), [request scope](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Extensions/HttpContextExtensions.cs#L198-L221), [result services](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Results/ODataResult.cs#L108-L120), [batch scope](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Batch/DefaultODataBatchHandler.cs#L113-L129).
 
-### 5. Define when inferred endpoint models may be shared
+</details>
+
+<a name="asp-5"></a>
+<details>
+<summary><strong>5. Define when inferred endpoint models may be shared</strong></summary>
+
 
 Model resolution prefers explicit models, invokes parameter/service
 `IODataModelConfiguration` with `HttpContext`, then stores the inferred model in
@@ -118,7 +166,12 @@ context-dependent callback changes application behavior.
 
 Source: [model resolution and caching](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Extensions/HttpContextExtensions.cs#L111-L166).
 
-### 6. Reuse reflection setup, not mutable collection or Delta state
+</details>
+
+<a name="asp-6"></a>
+<details>
+<summary><strong>6. Reuse reflection setup, not mutable collection or Delta state</strong></summary>
+
 
 Collection mutation duplicates Add-method lookup; non-`IList` mutation allocates
 an invocation array per item. Delta already caches accessors but repeats type-level
@@ -134,7 +187,12 @@ mutation; retain reflection fallback rather than requiring dynamic code.
 
 Sources: [collection mutation](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Formatter/Deserialization/CollectionDeserializationHelper.cs#L27-L130), [Delta discovery](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Deltas/DeltaOfT.cs#L839-L866).
 
-### 7. Avoid mutating negotiation inputs; align declared and actual headers
+</details>
+
+<a name="asp-7"></a>
+<details>
+<summary><strong>7. Avoid mutating negotiation inputs; align declared and actual headers</strong></summary>
+
 
 MVC header preparation adds `odata.metadata=minimal` to its input media type
 *before* copying it. Minimal result writing parses an existing content type for
@@ -150,7 +208,12 @@ document deliberately different behavior.
 
 Sources: [MVC header preparation](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Formatter/ODataOutputFormatter.cs#L303-L339), [Minimal result headers](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Results/ODataResult.cs#L106-L138).
 
-### 8. Share resource-set sequencing without losing streaming
+</details>
+
+<a name="asp-8"></a>
+<details>
+<summary><strong>8. Share resource-set sequencing without losing streaming</strong></summary>
+
 
 Resource-set serialization duplicates setup and deferred next-link finalization
 across `IEnumerable` and `IAsyncEnumerable`; async enumeration already uses
@@ -164,9 +227,14 @@ items for `odata.streaming=true`.
 
 Source: [resource-set serialization](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Formatter/Serialization/ODataResourceSetSerializer.cs#L118-L189).
 
+</details>
+
 ## .NET 11 consumption and integration
 
-### 9. Validate the existing package on .NET 11 before retargeting
+<a name="asp-9"></a>
+<details>
+<summary><strong>9. Validate the existing package on .NET 11 before retargeting</strong></summary>
+
 
 Core targets `net10.0`. Query composition orders aggregation, compute parsing,
 filter/search, count, and stable ordering; null propagation and correlated
@@ -189,7 +257,12 @@ lists OData as **unsupported**; Minimal API support is not OData AOT support.
 
 Sources: [core project](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Microsoft.AspNetCore.OData.csproj#L1-L33), [query composition](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryOptions.cs#L360-L465), [provider settings](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQuerySettings.cs#L88-L122).
 
-### 10. Describe OData response envelopes at endpoint construction
+</details>
+
+<a name="asp-10"></a>
+<details>
+<summary><strong>10. Describe OData response envelopes at endpoint construction</strong></summary>
+
 
 `WithODataResult` wraps POCOs after execution and passes explicit `IResult`
 through. The existing OpenAPI sample serializes 2.0/3.0 documents independently
@@ -252,7 +325,12 @@ change the separate sample's document-version contract.
 
 Sources: [runtime wrapping](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/ODataEndpointConventionBuilderExtensions.cs#L145-L177), [OpenAPI sample](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/sample/ODataRoutingSample/OpenApi/ODataOpenApiMiddleware.cs#L77-L118).
 
-### 11. Keep Minimal binding failures and explicit results out of query composition
+</details>
+
+<a name="asp-11"></a>
+<details>
+<summary><strong>11. Keep Minimal binding failures and explicit results out of query composition</strong></summary>
+
 
 The query filter runs pre/post-handler processing; post-processing unwraps
 `ODataResult` but has no general `IResult` pass-through check. .NET 11
@@ -270,7 +348,12 @@ binding failure becomes a framework 400.
 
 Sources: [filter invocation](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryEndpointFilter.cs#L64-L106), [post-processing](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryEndpointFilter.cs#L166-L211).
 
-### 12. Demonstrate opt-in asynchronous request-model validation
+</details>
+
+<a name="asp-12"></a>
+<details>
+<summary><strong>12. Demonstrate opt-in asynchronous request-model validation</strong></summary>
+
 
 OData query validation is synchronous and runs before the handler. .NET 11
 [Minimal API async validation](https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-11?view=aspnetcore-11.0#async-validation-for-minimal-apis)
@@ -286,7 +369,12 @@ replace the synchronous query-validator extension contract or invent async parsi
 
 Source: [query validation hook](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryEndpointFilter.cs#L129-L157).
 
-### 13. Check compression/decompression against streaming and body limits
+</details>
+
+<a name="asp-13"></a>
+<details>
+<summary><strong>13. Check compression/decompression against streaming and body limits</strong></summary>
+
 
 Endpoint body enforcement uses endpoint/server quotas or a fallback stream;
 POST `/$query` reads its body before changing the method to GET. .NET 11 adds
@@ -308,3 +396,4 @@ from decompressed length; no existing bypass is asserted.
 Sources: [body enforcement](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/ODataEndpointConventionBuilderExtensions.cs#L286-L401), [query transformation](https://github.com/OData/AspNetCoreOData/blob/133a80c2e012eb5d7c66e028da691617ea6a7b85/src/Microsoft.AspNetCore.OData/Query/ODataQueryRequestMiddleware.cs#L77-L107).
 
 Examples are proposals, not executed implementations; performance benefits require measurement.
+</details>
