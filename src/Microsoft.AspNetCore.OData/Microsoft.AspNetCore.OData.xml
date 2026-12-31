@@ -16345,6 +16345,12 @@
             </summary>
             <param name="segment">The segment to handle.</param>
         </member>
+        <member name="M:Microsoft.AspNetCore.OData.Routing.ODataPathNavigationSourceHandler.Handle(Microsoft.OData.UriParser.FilterSegment)">
+            <summary>
+            Handle a <see cref="T:Microsoft.OData.UriParser.FilterSegment"/> and record the filtered collection's navigation source.
+            </summary>
+            <param name="segment">The segment to handle.</param>
+        </member>
         <member name="M:Microsoft.AspNetCore.OData.Routing.ODataPathNavigationSourceHandler.Handle(Microsoft.OData.UriParser.CountSegment)">
             <summary>
             Handle a <see cref="T:Microsoft.OData.UriParser.CountSegment"/>.
@@ -16460,6 +16466,13 @@
             Handle a <see cref="T:Microsoft.OData.UriParser.ValueSegment"/>.
             </summary>
             <param name="segment">The segment to handle.</param>
+        </member>
+        <member name="M:Microsoft.AspNetCore.OData.Routing.ODataPathSegmentHandler.Handle(Microsoft.OData.UriParser.FilterSegment)">
+            <summary>
+            Handle a <see cref="T:Microsoft.OData.UriParser.FilterSegment"/> and record the filtered collection's navigation source.
+            </summary>
+            <param name="segment">The segment to handle.</param>
+            <exception cref="T:Microsoft.OData.ODataException">The filter uses a parameter alias or a $count with a nested $filter or $search.</exception>
         </member>
         <member name="M:Microsoft.AspNetCore.OData.Routing.ODataPathSegmentHandler.Handle(Microsoft.OData.UriParser.CountSegment)">
             <summary>

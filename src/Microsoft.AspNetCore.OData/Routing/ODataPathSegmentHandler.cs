@@ -11,6 +11,7 @@ using System.Diagnostics.Contracts;
 using System.Globalization;
 using System.Linq;
 using Microsoft.AspNetCore.OData.Common;
+using Microsoft.AspNetCore.OData.Query;
 using Microsoft.OData;
 using Microsoft.OData.Edm;
 using Microsoft.OData.UriParser;
@@ -65,6 +66,13 @@ public class ODataPathSegmentHandler : PathSegmentHandler
         Contract.Assert(segment != null);
 
         _navigationSource = segment.NavigationSource;
+
+        // Appending "(key)" would make the key part of the filter expression.
+        if (_pathUriLiteral.LastOrDefault()?.StartsWith("$filter(", StringComparison.Ordinal) == true)
+        {
+            _pathUriLiteral.Add(new ODataPath(segment).ToResourcePathString(ODataUrlKeyDelimiter.Slash));
+            return;
+        }
 
         string value = ConvertKeysToString(segment.Keys, segment.EdmType);
 
@@ -257,6 +265,31 @@ public class ODataPathSegmentHandler : PathSegmentHandler
     }
 
     /// <summary>
+    /// Handle a <see cref="FilterSegment"/> and record the filtered collection's navigation source.
+    /// </summary>
+    /// <param name="segment">The segment to handle.</param>
+    /// <exception cref="ODataException">The filter uses a parameter alias or a $count with a nested $filter or $search.</exception>
+    public override void Handle(FilterSegment segment)
+    {
+        Contract.Assert(segment != null);
+
+        SingleValueNode expression = (SingleValueNode)segment.Expression.Accept(new FilterPathTranslator());
+        IEdmNavigationSource navigationSource = segment.GetNavigationSource();
+        FilterSegment filter = new FilterSegment(expression, segment.RangeVariable, navigationSource);
+
+        // Escape delimiters and whitespace that URL parsers strip from the decoded literal.
+        _pathUriLiteral.Add(filter.LiteralText.Replace("%", "%25")
+            .Replace("/", "%2F")
+            .Replace("\\", "%5C")
+            .Replace("?", "%3F")
+            .Replace("#", "%23")
+            .Replace("\t", "%09")
+            .Replace("\r", "%0D")
+            .Replace("\n", "%0A"));
+        _navigationSource = navigationSource;
+    }
+
+    /// <summary>
     /// Handle a <see cref="CountSegment"/>.
     /// </summary>
     /// <param name="segment">The segment to handle.</param>
@@ -376,5 +409,69 @@ public class ODataPathSegmentHandler : PathSegmentHandler
         }
 
         return uriLiteral;
+    }
+
+    private sealed class FilterPathTranslator : ParameterAliasNodeTranslator
+    {
+        public FilterPathTranslator() : base(new Dictionary<string, SingleValueNode>())
+        {
+        }
+
+        public override QueryNode Visit(ParameterAliasNode nodeIn)
+        {
+            // Path segments do not carry the query string that defines the alias.
+            throw new ODataException(Error.Format(SRResources.MissingParameterAlias, nodeIn.Alias));
+        }
+
+        public override QueryNode Visit(CountNode nodeIn)
+        {
+            // ODataLib 8.x writes only the count source and silently drops these options.
+            if (nodeIn.FilterClause != null || nodeIn.SearchClause != null)
+            {
+                string option = nodeIn.FilterClause != null ? "$count($filter=...)" : "$count($search=...)";
+                throw new ODataException(Error.Format(SRResources.QueryParameterNotSupported, option));
+            }
+
+            return base.Visit(nodeIn);
+        }
+
+        public override QueryNode Visit(BinaryOperatorNode nodeIn)
+        {
+            // Preserve equal-precedence grouping, e.g. 10 sub (5 sub 2).
+            return new BinaryOperatorNode(nodeIn.OperatorKind,
+                TranslateOperand(nodeIn.Left), ParenthesizeBinary(TranslateOperand(nodeIn.Right)));
+        }
+
+        public override QueryNode Visit(InNode nodeIn)
+        {
+            // "in" binds more tightly than arithmetic, e.g. (ID add 1) in (2,3).
+            return new InNode(ParenthesizeBinary(TranslateOperand(nodeIn.Left)),
+                (CollectionNode)nodeIn.Right.Accept(this));
+        }
+
+        public override QueryNode Visit(CollectionOpenPropertyAccessNode nodeIn)
+        {
+            return new CollectionOpenPropertyAccessNode(
+                (SingleValueNode)nodeIn.Source.Accept(this), nodeIn.Name, nodeIn.CollectionType);
+        }
+
+        private SingleValueNode TranslateOperand(SingleValueNode operand)
+        {
+            // ODataLib omits $it as a property prefix. As a value it must be written explicitly.
+            if (operand is ResourceRangeVariableReferenceNode { Name: "$it" } it)
+            {
+                return new ConstantNode(it.Name, it.Name, it.TypeReference);
+            }
+
+            return (SingleValueNode)operand.Accept(this);
+        }
+
+        private static SingleValueNode ParenthesizeBinary(SingleValueNode operand)
+        {
+            // An unnamed call writes just the parentheses on this serialization-only tree.
+            return operand is BinaryOperatorNode or ConvertNode { Source: BinaryOperatorNode }
+                ? new SingleValueFunctionCallNode(string.Empty, new[] { operand }, operand.TypeReference)
+                : operand;
+        }
     }
 }

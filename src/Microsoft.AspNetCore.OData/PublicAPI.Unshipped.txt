@@ -1,0 +1,2 @@
+override Microsoft.AspNetCore.OData.Routing.ODataPathNavigationSourceHandler.Handle(Microsoft.OData.UriParser.FilterSegment segment) -> void
+override Microsoft.AspNetCore.OData.Routing.ODataPathSegmentHandler.Handle(Microsoft.OData.UriParser.FilterSegment segment) -> void
