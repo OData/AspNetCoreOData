@@ -302,7 +302,7 @@ public abstract class OperationRoutingConvention : IODataControllerActionConvent
         }
 
         IEdmNavigationSource targetEntitySet = null;
-        if (edmOperation.ReturnType != null)
+        if (edmOperation.GetReturn()?.Type != null)
         {
             targetEntitySet = edmOperation.GetTargetEntitySet(navigationSource, context.Model);
         }
