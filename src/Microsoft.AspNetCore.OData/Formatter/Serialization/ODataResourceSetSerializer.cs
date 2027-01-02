@@ -98,8 +98,7 @@ public class ODataResourceSetSerializer : ODataEdmTypeSerializer
             throw new SerializationException(Error.Format(SRResources.CannotSerializerNull, ResourceSet));
         }
 
-        if (writeContext.Type != null && 
-            TypeHelper.IsAsyncEnumerableType(writeContext.Type) && 
+        if ((graph is IAsyncPagingResult || (writeContext.Type != null && TypeHelper.IsAsyncEnumerableType(writeContext.Type))) &&
             graph is IAsyncEnumerable<object> asyncEnumerable)
         {
             await WriteResourceSetAsync(asyncEnumerable, expectedType, writer, writeContext).ConfigureAwait(false);
@@ -589,6 +588,25 @@ public class ODataResourceSetSerializer : ODataEdmTypeSerializer
             if (writeContext.Request != null && writeContext.QueryContext != null)
             {
                 SkipTokenHandler handler = writeContext.QueryContext.GetSkipTokenHandler();
+                if (resourceSetInstance is IAsyncPagingResult paging)
+                {
+                    return obj =>
+                    {
+                        if (!paging.IsCompleted || !paging.IsTruncated)
+                        {
+                            return null;
+                        }
+
+                        Uri baseUri = new Uri(writeContext.Request.GetEncodedUrl());
+                        if (paging.UseOffsetPaging)
+                        {
+                            return GetNextPageHelper.GetNextPageLink(baseUri, paging.PageSize, null, null, writeContext.Request.IsNoDollarQueryEnable());
+                        }
+
+                        return handler.GenerateNextPageLink(baseUri, paging.PageSize, obj, writeContext);
+                    };
+                }
+
                 return (obj) => {
                     return handler.GenerateNextPageLink(new System.Uri(writeContext.Request.GetEncodedUrl()),
                     (writeContext.Request.ODataFeature() as ODataFeature).PageSize, obj, writeContext);

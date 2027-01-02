@@ -6,6 +6,7 @@
 //------------------------------------------------------------------------------
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Contracts;
@@ -15,6 +16,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.OData.Abstracts;
+using Microsoft.AspNetCore.OData.Common;
 using Microsoft.AspNetCore.OData.Edm;
 using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.AspNetCore.OData.Query.Container;
@@ -54,6 +56,12 @@ public class ODataQueryOptions
     private bool _enableNoDollarSignQueryOptions = false;
 
     private OrderByQueryOption _stableOrderBy;
+
+    internal bool DeferPaging { get; set; }
+
+    private int? _deferredPageSize;
+    private bool _deferredParameterize;
+    private long? _deferredTop;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ODataQueryOptions"/> class based on the incoming request and some metadata information from
@@ -493,6 +501,20 @@ public class ODataQueryOptions
 
     internal IQueryable ApplyPaging(IQueryable result, ODataQuerySettings querySettings)
     {
+        int pageSize = GetPageSize(querySettings);
+        if (DeferPaging)
+        {
+            SetDeferredPaging(pageSize, querySettings.EnableConstantParameterization, IsAvailableODataQueryOption(Top, querySettings, AllowedQueryOptions.Top) ? Top.Value : null);
+            return result;
+        }
+
+        result = ApplyPagingCore(result, pageSize, querySettings.EnableConstantParameterization);
+        (Request.ODataFeature() as ODataFeature).QueryOptions = this;
+        return result;
+    }
+
+    internal int GetPageSize(ODataQuerySettings querySettings)
+    {
         int pageSize = -1;
         if (querySettings.PageSize.HasValue)
         {
@@ -509,19 +531,77 @@ public class ODataQueryOptions
             pageSize = Math.Min(pageSize, preferredPageSize);
         }
 
+        return pageSize;
+    }
+
+    internal void SetDeferredPaging(int pageSize, bool parameterize, long? top = null)
+    {
+        (Request.ODataFeature() as ODataFeature).QueryOptions = this;
+        _deferredPageSize = pageSize > 0 ? pageSize : null;
+        _deferredParameterize = parameterize;
+        _deferredTop = top;
+    }
+
+    internal object FinalizeAsyncPaging(object result, int bufferSize = 1)
+    {
+        if (!_deferredPageSize.HasValue || result == null)
+        {
+            return result;
+        }
+
+        int pageSize = _deferredPageSize.Value;
+        if (result is IQueryable queryable)
+        {
+            Type resultElementType = queryable.ElementType;
+            if (Count?.Value != true && !Request.IsCountRequest() && AsyncPagingHelper.SupportsAsync(queryable) &&
+                (resultElementType.IsSelectExpandWrapper(out _) || resultElementType.IsGroupByWrapper() || Context.Model.GetEdmType(resultElementType) is IEdmStructuredType))
+            {
+                IQueryable limited = ExpressionHelpers.Take(queryable, checked(pageSize + 1), queryable.ElementType, _deferredParameterize);
+                if (AsyncPagingHelper.SupportsAsync(limited))
+                {
+                    // Bound allocation without limiting results added by an ApplyQuery override after base composition.
+                    if (_deferredTop.HasValue)
+                    {
+                        bufferSize = (int)Math.Min(bufferSize, Math.Max(1L, _deferredTop.Value));
+                    }
+
+                    return AsyncPagingHelper.Create(limited, limited.ElementType, pageSize, bufferSize: bufferSize);
+                }
+            }
+
+            return ApplyPagingCore(queryable, pageSize, _deferredParameterize);
+        }
+
+        if (result is not IEnumerable && TypeHelper.IsAsyncEnumerableType(result.GetType()) &&
+            TypeHelper.IsCollection(result.GetType(), out Type elementType) && !elementType.IsValueType &&
+            Context.Model.GetEdmType(elementType) is IEdmStructuredType)
+        {
+            AddAutoSelectExpandProperties();
+            if (Filter != null || OrderBy != null || Search != null || Apply != null || Compute != null ||
+                SelectExpand != null || SkipToken != null || Count?.Value == true || Request.IsCountRequest())
+            {
+                throw new ODataException(SRResources.AsyncPagingStreamQueryNotSupported);
+            }
+
+            return AsyncPagingHelper.Create(result, elementType, pageSize, true, Skip?.Value ?? 0, Top?.Value, bufferSize);
+        }
+
+        return result;
+    }
+
+    private IQueryable ApplyPagingCore(IQueryable result, int pageSize, bool parameterize)
+    {
         ODataFeature odataFeature = Request.ODataFeature() as ODataFeature;
         if (pageSize > 0)
         {
             bool resultsLimited;
-            result = LimitResults(result, pageSize, querySettings.EnableConstantParameterization, out resultsLimited);
+            result = LimitResults(result, pageSize, parameterize, out resultsLimited);
             if (resultsLimited && Request.GetEncodedUrl() != null &&
                 odataFeature.NextLink == null)
             {
                 odataFeature.PageSize = pageSize;
             }
         }
-
-        odataFeature.QueryOptions = this;
 
         return result;
     }

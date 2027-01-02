@@ -120,6 +120,12 @@
   <data name="NullContainer" xml:space="preserve">
     <value>The container built by the container builder must not be null.</value>
   </data>
+  <data name="AsyncPagingAlreadyEnumerated" xml:space="preserve">
+    <value>An asynchronous paging response can only be enumerated once.</value>
+  </data>
+  <data name="AsyncPagingStreamQueryNotSupported" xml:space="preserve">
+    <value>Async paging of a non-queryable stream supports $skip and $top, but not filtering, ordering, projection, expansion, aggregation, count, or skip tokens. Return an async-capable IQueryable to use query composition.</value>
+  </data>
   <data name="MissingODataContainer" xml:space="preserve">
     <value>Cannot find the services container for route '{0}'. This should not happen and represents a bug.</value>
   </data>
